@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 pkgname=devario-filesystem
 pkgver=1
-pkgrel=4
+pkgrel=5
 pkgdesc="Devario filesystem hierarchy and distribution identity"
 arch=('any')
 url="https://github.com/Seafoam-Labs/devario-os"
@@ -58,7 +58,9 @@ package() {
   for dir in fstab crypttab resolv.conf subuid subgid; do
     : > "$pkgdir/etc/$dir"
   done
-  printf 'g wheel 998\ng network 90\ng power 98\ng storage 95\n' \
+  # wheel and storage are declared by systemd's basic.conf; duplicating them
+  # here makes systemd-sysusers log conflicts and ignore these lines.
+  printf 'g network 90\ng power 98\n' \
     > "$pkgdir/usr/lib/sysusers.d/devario.conf"
   printf 'd /run/lock 0755 root root -\nd /var/empty 0755 root root -\n' \
     > "$pkgdir/usr/lib/tmpfiles.d/devario.conf"
