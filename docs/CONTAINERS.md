@@ -1,7 +1,8 @@
 # Devario Container Images
 
-Status: design proposal. No container pipeline is implemented in this repository yet; the
-constraints below come from a non-authoritative reference build.
+Status: design proposal. The `devario-container-base` recipe (work item 2) is implemented
+in the upstream recipe tree and under `packages/`; no container pipeline is implemented in
+this repository yet, and the constraints below come from a non-authoritative reference build.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -233,14 +234,14 @@ bundles publish `%ISIZE% = 0` because they ship only `.PKGINFO`, `.MTREE` and
 resolves that indirection correctly; a build that fetches archives itself must not
 assume that a package name implies files.
 
-That set still has to be expressed once as a `devario-container-base` recipe, so the
+That set is expressed once as the `devario-container-base` recipe, so the
 image, the nspawn bootstrap root, and any later container tooling share one dependency
 list. Its home in the upstream recipe tree is `devario-core/devario-container-base/`
 (`devario-installer/` is not a published repository, so it must not go there even though
 `devario-keyring` lives in that directory), with a byte-identical copy under this
 repository's `packages/devario-container-base/`, which is what
 `scripts/build-packages-core.py` actually builds. Following `packages/devario-base/PKGBUILD`,
-and unlike it, the recipe must not `provide`/`replace` `base`; it stays free of compiled
+and unlike it, the recipe does not `provide`/`replace` `base`; it stays free of compiled
 code, and its content is the dependency list plus the container copy of `/etc/shelly.conf`,
 the Shelly state directories, and the first-run entrypoint script (section *Configuration
 and state the base image has to own*):
@@ -276,8 +277,8 @@ dependency bump. Exact pins belong to the image build's requested set and record
 inventory instead (section *Repository snapshots and pinning*). The list is the draft
 direct set; `pinentry` and `pam` arrive transitively through `gnupg` and `shadow`, so they
 are not repeated here, and the size table above has to be re-measured once the recipe is
-final. A new recipe also has to be added to `RECIPES` in `scripts/build-packages-core.py:16`,
-the list that decides which `packages/` recipes get built and published, **and** to the
+final. The recipe is listed in `RECIPES` in `scripts/build-packages-core.py:16`,
+the list that decides which `packages/` recipes get built and published, **and** in the
 data-only skip tuple at `scripts/build-packages-core.py:43` (alongside `devario-filesystem`,
 `devario-keyring`, `devario-base` and `devario-system-integration`), so its runtime
 dependencies are not pulled into the compiler root. A recipe that is not listed in `RECIPES`
@@ -310,10 +311,13 @@ hand-writing files. Two things to keep in mind while writing it. The packaged
 `/etc/shelly.conf` and this repository's `iso/shelly.runtime.conf` are near-copies of the
 same policy that have already drifted — `ParallelDownloads = 5` versus `100`, and the ISO
 copy drops `DownloadUser` and `RestartPolicy` — and `scripts/build-packages-core.py` holds
-two more partial copies (`config_text()` and the inline block in `provision()`). A container
-copy should therefore be generated from one of the existing sources with per-context
-overrides rather than written again by hand, and a drift test should keep the copies
-honest. And the packaged copy sets
+two more partial copies (`config_text()` and the inline block in `provision()`). The
+shipped container copy is the `devario-base` config with exactly two overrides
+(`DisableSandboxNetwork` added, `DownloadUser` removed), and
+`tests/test-container-base-recipe.py` in the upstream tree keeps the copies honest: it
+compares every config section against `devario-base` and stages both recipes' `package()`
+to guard the duplicated state directories, sysusers entry and socket activation links.
+And the packaged copy sets
 `DownloadUser = shelly-downloader`, while the recipe's sysusers entry creates `alpm`;
 which package owns that user needs maintainer confirmation, and until then a container
 configuration should omit `DownloadUser` (the reference build did exactly that, and
@@ -334,7 +338,10 @@ does not boot systemd and the installed-system unit cannot run. If
 `/var/lib/devario/shelly-keyring.ready` is absent, run `shelly keyring init -n`,
 `shelly keyring populate -n devario-core`, and create the marker with
 `install -Dm644 /dev/null /var/lib/devario/shelly-keyring.ready`; finish with
-`exec "$@"`. The `devario-container-base` recipe ships this script as
+`exec "$@"`. Invoked with no command arguments, the entrypoint falls back to
+`/usr/bin/bash`, mirroring the image's `CMD`. The upstream test suite covers the
+once-only init, the failure path and the fallback.
+The `devario-container-base` recipe ships this script as
 `/usr/bin/devario-container-entrypoint`, so it is versioned, testable, and equally
 available to the nspawn bootstrap root; the image stage only sets `ENTRYPOINT` to it.
 `CMD` stays `/usr/bin/bash`, so an interactive run still opens a shell. A runtime started with a
@@ -514,16 +521,18 @@ root, so a VM-style runner rather than a plain container runner.
 1. Reproduce and resolve the silently skipped packages in an alternate-root transaction, or
    pin the pipeline to build a root from a builder environment that does not hold the
    requested packages. The inventory assertion must be part of the build either way.
-2. Decide the container package set, then express it once as
+2. Done: the container package set is expressed once as
    `devario-core/devario-container-base` in the upstream recipe tree, with a byte-identical
    copy in this repository's `packages/`. The recipe owns the container `/etc/shelly.conf`
-   (generated from an existing copy, not hand-written), the Shelly state directories, and
+   (the `devario-base` copy with two overrides), the Shelly state directories, and
    the `/usr/bin/devario-container-entrypoint` script, because those come from `devario-base`
-   on an installed system and the image deliberately excludes that package. Add it to
-   `RECIPES` and to the data-only skip tuple in `scripts/build-packages-core.py`, and guard
-   its invariants (no `base` provides/replaces, `DisableSandboxNetwork` set, `DownloadUser`
-   absent, state directories and entrypoint installed) with a test in the upstream tree's
-   `tests/` suite. Keep exact version pins in the image inventory, not in `depends`.
+   on an installed system and the image deliberately excludes that package. It is listed in
+   `RECIPES` and in the data-only skip tuple in `scripts/build-packages-core.py`, and
+   `tests/test-container-base-recipe.py` in the upstream tree guards its invariants (no
+   `base` provides/replaces, `DisableSandboxNetwork` set, `DownloadUser` absent, state
+   directories and entrypoint installed, config and shared state in lockstep with
+   `devario-base`). Exact version pins stay in the image inventory, not in `depends`.
+   The set itself still needs maintainer agreement (item 7).
 3. Reconcile the published Shelly CLI with its recipe provenance: the `devario-core`
    artifact comes from Shelly-ALPM's `packaging/devario/PKGBUILD`, while the upstream
    recipe tree only carries pacman-profile builds (see *Where recipe provenance is

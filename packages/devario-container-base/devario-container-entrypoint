@@ -1,0 +1,30 @@
+#!/usr/bin/bash
+# First-run setup for the Devario container base image.
+#
+# A container does not boot systemd, so the installed system's
+# shelly-keyring-init.service cannot run. Create the package-signing keyring
+# once here, then hand over to the requested command. A runtime with a
+# read-only root filesystem has to run the same commands before using Shelly.
+set -u
+
+marker=/var/lib/devario/shelly-keyring.ready
+
+if [[ ! -e $marker ]]; then
+  if shelly keyring init -n && shelly keyring populate -n devario-core; then
+    install -Dm644 /dev/null "$marker"
+  else
+    printf '%s\n' \
+      'devario-container-entrypoint: the Shelly keyring is not initialized.' \
+      'Run these commands with a writable root filesystem, then restart:' \
+      '  shelly keyring init -n' \
+      '  shelly keyring populate -n devario-core' \
+      "  install -Dm644 /dev/null $marker" >&2
+  fi
+fi
+
+# Mirror the image's CMD when a runtime passes no command.
+if (($# == 0)); then
+  set -- /usr/bin/bash
+fi
+
+exec "$@"

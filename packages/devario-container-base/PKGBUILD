@@ -1,0 +1,67 @@
+# Maintainer: Devario maintainers
+
+pkgname=devario-container-base
+pkgver=1
+pkgrel=1
+pkgdesc="Package set for a Devario OCI base image and nspawn bootstrap root"
+arch=('any')
+url="https://github.com/Seafoam-Labs/devario-os"
+license=('GPL-3.0-or-later')
+
+# Direct dependency set shared by the container image and the nspawn bootstrap
+# root. Exact versions are pinned by the image build's recorded inventory, not
+# here; the repositories roll continuously.
+depends=(
+  'devario-filesystem'
+  'devario-keyring'
+  'shelly-cli'
+  'bash'
+  'coreutils'
+  'grep'
+  'sed'
+  'tar'
+  'gawk'
+  'findutils'
+  'diffutils'
+  'file'
+  'procps-ng'
+  'psmisc'
+  'which'
+  'shadow'
+  'bzip2'
+  'gzip'
+  'xz'
+  'zstd'
+  'licenses'
+  'ca-certificates-mozilla'
+  'ca-certificates-utils'
+  'curl'
+  'openssl'
+  'libarchive'
+  'gnupg'
+  'git'
+  'sudo'
+  'sqlite'
+)
+backup=('etc/shelly.conf')
+source=('shelly.conf' 'devario-container-entrypoint')
+sha256sums=('1b4daa7e648ff39792d31b3b412ce7f2c814bc88f4c6b7417b7cfc10a53eb686'
+            'c2ab765551d119a3a0255a2e6b1f86bdf2d86858e9cf483bf6947c4153c7cd32')
+
+package() {
+  install -Dm644 "$srcdir/shelly.conf" "$pkgdir/etc/shelly.conf"
+  install -Dm755 "$srcdir/devario-container-entrypoint" \
+    "$pkgdir/usr/bin/devario-container-entrypoint"
+  install -dm755 \
+    "$pkgdir/etc/shelly.d/gnupg" "$pkgdir/etc/shelly.d/hooks" \
+    "$pkgdir/usr/share/rlpm/hooks" "$pkgdir/var/cache/shelly/pkg" "$pkgdir/var/lib/shelly"
+  printf '%s\n' 'u alpm - "Shelly Package Management" -' | \
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/alpm.conf"
+  # devario-base ships these socket activation links on an installed system.
+  # The container set excludes devario-base, so it carries the same links.
+  local unit wantsdir="$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+  install -dm755 "$wantsdir"
+  for unit in dirmngr gpg-agent gpg-agent-browser gpg-agent-extra gpg-agent-ssh keyboxd; do
+    ln -s "../${unit}@.socket" "$wantsdir/${unit}@etc-shelly.d-gnupg.socket"
+  done
+}
