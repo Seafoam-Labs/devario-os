@@ -70,6 +70,7 @@ noto-fonts
 noto-fonts-cjk
 noto-fonts-emoji
 ntfs-3g
+ntfsprogs
 nvidia-open-dkms
 nvidia-utils
 nvme-cli
