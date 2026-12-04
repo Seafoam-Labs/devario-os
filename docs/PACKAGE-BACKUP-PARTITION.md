@@ -33,7 +33,7 @@ configuration path.
   `/var/lib/shelly/local/*/desc` (ARCH). Cache is `/var/cache/shelly/pkg`;
   AUR-built archives and signatures live in the invoking user's
   `~/.cache/Shelly`.
-- Calamares 3.4.2 supports recipe-driven GPT partition layouts.
+- Calamares 3.4.3 supports recipe-driven GPT partition layouts.
 
 ## Upstream dependency
 
@@ -129,7 +129,7 @@ A new recipe under `packages/` providing:
 ## Installer integration
 
 - `iso/airootfs/etc/calamares/modules/partition.conf` gains recipe/schema
-  files (Calamares 3.4.2) that add the `DevarioBackup` partition to the erase
+  files (Calamares 3.4.3) that add the `DevarioBackup` partition to the erase
   and use-free-space choices. The LUKS interaction requires a test pass.
 - A new `shellprocess@first_snapshot` instance runs after
   `shellprocess@update_target` in the `settings.conf` exec sequence. It

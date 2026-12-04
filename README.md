@@ -63,7 +63,7 @@ management, supplied by these Devario packages:
 - Seafoam Labs Devario kernel targeting x86-64-v3 hardware
 - NVIDIA open-driver support with PCI detection before the graphical greeter
 - Fastfetch on the first interactive shell in each terminal
-- Calamares 3.4.2 built from Codeberg with [Pearl appearance](packages/calamares/README.md), including dark/light palettes and reduced-motion support
+- Calamares 3.4.3 built from Codeberg with [Pearl appearance](packages/calamares/README.md), including dark/light palettes and reduced-motion support
 - Devario-packaged `ckbcomp` for Calamares keyboard previews
 - Calamares keyboard selections carried into `/etc/xdg/aqueous/input.toml`
   after installation updates, including XKB variants and options; personal

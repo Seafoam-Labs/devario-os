@@ -1,6 +1,6 @@
 # Calamares with Pearl appearance
 
-Devario builds Calamares 3.4.2 with its Wayland runtime patch and a focused Qt
+Devario builds Calamares 3.4.3 with its Wayland runtime patch and a focused Qt
 presentation patch. Installation jobs remain configured in
 `iso/airootfs/etc/calamares/settings.conf`. The presentation patch adds the
 application palette, native control style, page scrolling, a compact sidebar for narrow logical screens, layout spacing and
@@ -81,11 +81,11 @@ palettes against the chosen Pearl release whenever the reference changes.
 
 ## Verification
 
-With pristine Calamares 3.4.2 sources unpacked, verify the real patched completion
+With pristine Calamares 3.4.3 sources unpacked, verify the real patched completion
 widget without installing or rebooting anything:
 
 ```sh
-python3 tests/test-calamares-update-warning.py /path/to/calamares-3.4.2
+python3 tests/test-calamares-update-warning.py /path/to/calamares-3.4.3
 ```
 
 This compiles the widget against Qt6 with stubbed application configuration and
