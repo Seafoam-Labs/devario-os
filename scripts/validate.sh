@@ -1533,6 +1533,7 @@ if command -v bsdtar >/dev/null 2>&1; then
     for expected_artifact_package in \
       calamares ckbcomp \
       devario-filesystem devario-desktop devario-system-integration devario-base devario-boot devario-dracut devario-keyring \
+      devario-container-base \
       linux-devario linux-devario-headers; do
       expected_artifacts=(
         "$project_dir"/repo/core/"$expected_artifact_package"-[0-9]*.pkg.tar.zst

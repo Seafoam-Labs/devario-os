@@ -644,7 +644,7 @@ The script installs/upgrades host tools through Shelly, prepares the pinned
 Python validation environment, validates the OS sources, downloads and verifies
 the signed metadata from every repository in `repositories/defaults.json`, resolves
 ISO and installer build dependencies in repository order, and downloads the
-required signed packages. It builds the seven local installer packages in an isolated
+required signed packages. It builds the eight local installer packages in an isolated
 root populated from that verified snapshot, audits the
 resulting package set, assembles the ISO with sudo, and verifies its SHA-256
 checksum. A configured Shelly installation, sudo access, and the build host
@@ -679,7 +679,7 @@ assembler, with core packages taking precedence over duplicate names in other
 repositories. It contains the full core snapshot plus runtime and build dependencies
 selected from the other repositories. Original signed metadata and package origins
 are retained in `core-sources/`; package signatures remain mandatory. The combined
-local database is regenerated, just as when adding the seven local installer packages.
+local database is regenerated, just as when adding the eight local installer packages.
 Controlled release tooling continues to use its explicitly locked inputs.
 
 Missing runtime or build dependencies stop the run before compilation and are listed
@@ -726,7 +726,8 @@ python3 scripts/build-packages-core.py --repo repo/core --work work/local-packag
 ```
 
 This builds Calamares, `ckbcomp`, `devario-filesystem`, `devario-base`,
-`devario-boot`, `devario-keyring`, and `devario-system-integration`. These seven local ISO inputs and the regenerated build
+`devario-boot`, `devario-keyring`, `devario-system-integration`, and
+`devario-container-base`. These eight local ISO inputs and the regenerated build
 database do not require signing. Downloaded packages retain their signature
 checks. The kernel, headers, dracut, Shelly, Aqueous, `devario-desktop`, Pearl,
 and `pearl-greeter` come from `devario-core`:
