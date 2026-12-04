@@ -2,7 +2,7 @@
 
 pkgname=devario-container-base
 pkgver=1
-pkgrel=2
+pkgrel=3
 pkgdesc="Package set for a Devario OCI base image and nspawn bootstrap root"
 arch=('any')
 url="https://github.com/Seafoam-Labs/devario-os"
@@ -64,7 +64,7 @@ depends=(
 )
 backup=('etc/shelly.conf')
 source=('shelly.conf' 'devario-container-entrypoint')
-sha256sums=('3e9e5c90ad808d2bb95f72a6bb11f463e18dbe7454aaca25eab17fa930e9c1b2'
+sha256sums=('6a612b1b3041a1b0b1f81b27e6547a056d81d60e0945acbd214b99a464d71b6a'
             'c2ab765551d119a3a0255a2e6b1f86bdf2d86858e9cf483bf6947c4153c7cd32')
 
 package() {
@@ -74,14 +74,11 @@ package() {
   install -dm755 \
     "$pkgdir/etc/shelly.d/gnupg" "$pkgdir/etc/shelly.d/hooks" \
     "$pkgdir/usr/share/rlpm/hooks" "$pkgdir/var/cache/shelly/pkg" "$pkgdir/var/lib/shelly"
-  printf '%s\n' 'u alpm - "Shelly Package Management" -' | \
-    install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/alpm.conf"
-  # devario-base ships the sysusers entry and these socket activation links on
-  # an installed system, and the container set excludes devario-base, so they
-  # are duplicated here. Inside an OCI container they are inert, because this
-  # set has no systemd; they are for the nspawn bootstrap root, which
-  # systemd-nspawn boots and which then needs the alpm user and the gpg-agent
-  # sockets for /etc/shelly.d/gnupg.
+  # devario-base ships these socket activation links on an installed system and
+  # the container set excludes it, so they are duplicated here. Inside an OCI
+  # container they are inert, because this set has no systemd; they are for the
+  # nspawn bootstrap root, which systemd-nspawn boots and which then needs the
+  # gpg-agent sockets for /etc/shelly.d/gnupg.
   local unit wantsdir="$pkgdir/usr/lib/systemd/system/sockets.target.wants"
   install -dm755 "$wantsdir"
   for unit in dirmngr gpg-agent gpg-agent-browser gpg-agent-extra gpg-agent-ssh keyboxd; do

@@ -21,7 +21,6 @@ RECIPE = PROJECT / 'packages/devario-container-base'
 SOCKET_UNITS = ('dirmngr', 'gpg-agent', 'gpg-agent-browser', 'gpg-agent-extra',
                 'gpg-agent-ssh', 'keyboxd')
 SOCKETS_WANTS = 'usr/lib/systemd/system/sockets.target.wants'
-SYSUSERS = 'u alpm - "Shelly Package Management" -'
 
 
 def recipe_depends():
@@ -40,14 +39,13 @@ class ContainerBasePackageTests(unittest.TestCase):
     def stage(self):
         root = self.base / 'root'
         for directory in ('etc/shelly.d/gnupg', 'etc/shelly.d/hooks', 'usr/bin',
-                          'usr/lib/sysusers.d', 'usr/share/rlpm/hooks',
-                          'var/cache/shelly/pkg', 'var/lib/shelly', SOCKETS_WANTS):
+                          'usr/share/rlpm/hooks', 'var/cache/shelly/pkg',
+                          'var/lib/shelly', SOCKETS_WANTS):
             (root / directory).mkdir(parents=True)
         shutil.copyfile(RECIPE / 'shelly.conf', root / 'etc/shelly.conf')
         entrypoint = root / 'usr/bin/devario-container-entrypoint'
         shutil.copyfile(RECIPE / 'devario-container-entrypoint', entrypoint)
         entrypoint.chmod(0o755)
-        (root / 'usr/lib/sysusers.d/alpm.conf').write_text(SYSUSERS + '\n')
         for unit in SOCKET_UNITS:
             (root / SOCKETS_WANTS / f'{unit}@etc-shelly.d-gnupg.socket').symlink_to(
                 f'../{unit}@.socket')
@@ -90,7 +88,7 @@ class ContainerBasePackageTests(unittest.TestCase):
         metadata = self.pkginfo(recipe_depends() if depends is None else depends, extra)
         if not backup:
             metadata = metadata.replace('backup = etc/shelly.conf\n', '')
-        archive = self.base / 'devario-container-base-1-2-any.pkg.tar'
+        archive = self.base / 'devario-container-base-1-3-any.pkg.tar'
         with tarfile.open(archive, 'w') as output:
             payload = metadata.encode()
             entry = tarfile.TarInfo('.PKGINFO')
@@ -144,13 +142,6 @@ class ContainerBasePackageTests(unittest.TestCase):
     def test_devario_base_stays_out_of_the_set(self):
         self.assert_rejected(self.build(depends=recipe_depends() + ['devario-base']),
                              'must not pull base, devario-base or filesystem')
-
-    def test_pacman_sysusers_entry_is_not_required(self):
-        # Arch's pacman packaging creates an alpm download user; RLPM reads its
-        # sandbox user from DownloadUser, so the entry is not part of the set's
-        # contract and its absence must not fail the gate.
-        result = self.invoke(self.build(remove=['usr/lib/sysusers.d/alpm.conf']))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_gpg_agent_sockets_keep_their_targets(self):
         self.assert_rejected(

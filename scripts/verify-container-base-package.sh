@@ -54,11 +54,10 @@ stage="$(mktemp -d /tmp/devario-container-base.XXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 bsdtar --no-same-owner --no-same-permissions -xf "$archive" -C "$stage"
 
-# The set also carries devario-base's /usr/lib/sysusers.d/alpm.conf, which came
-# with the ALPM backend's packaging (a download user beside the same
-# DownloadUser setting), and it is not in this list: RLPM takes its download
-# sandbox user from DownloadUser (sandbox_user) and this config sets none, so no
-# lookup ever reaches the alpm user.
+# Arch's package manager packaging creates an alpm download user for its
+# libalpm backend. This set has no such user: RLPM takes its download sandbox
+# user from DownloadUser (sandbox_user) and this config sets none, so no lookup
+# ever reaches that name.
 for path in \
   etc/shelly.conf \
   etc/shelly.d/gnupg \

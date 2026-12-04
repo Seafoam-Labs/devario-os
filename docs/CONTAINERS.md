@@ -1,14 +1,15 @@
 # Devario Container Images
 
-Status: design proposal with an agreed package set and an agreed ISA baseline (items 6 and
-7 of *Work required before the first image*). The `devario-container-base` recipe (work item
-2) is implemented in the upstream recipe tree and under `packages/`, and `1-2` — the approved
-set, including the eight CI conveniences — is published in `devario-core` and verified against
-the repository signing key. The publication gate for that artifact (work item 9) runs from
+Status: design proposal whose packaging work is settled — items 2, 3, 6, 7, 8 and 9 of the
+work list below. The `devario-container-base` recipe (item 2) is implemented in the upstream
+recipe tree and under `packages/`; `1-3` is published in `devario-core`, verified against
+the repository signing key, and drops the `alpm` sysusers entry inherited from Arch's
+packaging. The publication gate for that artifact (item 9) runs from
 `scripts/validate.sh` and from `scripts/stage-installer-packages.sh`, which also stages the
-meta package into the local core repository so an ISO build carries it. No container pipeline
-is implemented in this repository, and the constraints below come from a non-authoritative
-reference build.
+meta package into the local core repository so an ISO build carries it. Item 1 narrows to a
+constraint the build inherits from the assembler; item 4 (the producer) is the remaining
+implementation work and item 5 is the registry decision. No container pipeline is implemented
+in this repository, and the constraints below come from a non-authoritative reference build.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -96,7 +97,7 @@ What Devario takes from them:
 | Shelly bootstrap extraction | `scripts/build-iso.sh` (`bsdtar -xf … usr/bin/shelly usr/bin/shelly-key`) | Builder needs only the Shelly CLI, not a host package-manager integration |
 | Keyring bootstrap recipe | `scripts/build-iso.sh` (`shelly-key --init`, `--populate-from … --populate devario`) | Per-build keyring outside the target root |
 | Runtime configuration template | `iso/shelly.runtime.conf` | Becomes `/etc/shelly.conf` in the image with `@DEVARIO_CORE_*@` substituted |
-| Signed rootfs archive contract (consumer only) | `scripts/build-packages-nspawn.sh`, `scripts/build-iso-controlled-nspawn.sh` | Downloads `devario-bootstrap-x86_64.tar.zst` plus `.sig`, verifies it with `gpgv` against `packages/devario-keyring/devario.gpg`, extracts with `bsdtar --numeric-owner`. No producer exists in this repository |
+| Signed rootfs archive contract (consumer only) | `scripts/build-packages-nspawn.sh`; `scripts/build-iso-controlled-nspawn.sh` delegates to it | Expects `devario-bootstrap-x86_64.tar.zst` signed at `<url>.sig`, verifies the archive with `gpgv` against `packages/devario-keyring/devario.gpg`, and extracts it with `bsdtar --numeric-owner --strip-components=1`, so the tarball must have exactly one top-level directory. The root must identify as `ID=devario`, which `devario-filesystem` already supplies. The consumer then overwrites `/etc/shelly.conf` with `packages/devario-base/shelly.conf`, reinstalls the keyring files, recreates the Shelly state directories, extracts the current `shelly-cli` package over the root, and installs `base-devel git sudo python` itself. No producer exists in this repository |
 | Package repository API | [OpenAPI schema][repo-openapi] | Read-only index over the same published repositories (next section) |
 | Published-root ISA gate | `scripts/verify-root-isa.py`, `tests/test-root-isa.py` | Scans every ELF file in a directory or package archive, gates on the `x86 ISA needed` GNU property, and states how much of the root the notes cannot prove |
 | Assembled-image ISA gate | `scripts/verify-image-isa.sh`, `tests/test-image-isa.py` | Called by `scripts/build-iso.sh` after the builder succeeds; gates the assembled root at v3, writes `IMAGE-ISA.json` beside the image, and deletes the ISO if the root exceeds the baseline |
@@ -227,11 +228,13 @@ ignored when the dependency omits it. Each archive in the approved set was then 
 and compared to its database `%SHA256SUM%` (114 of 114 matched), so these are published
 numbers rather than estimates. The build's own recorded inventory remains the authority:
 only a live transaction can surface the silently skipped packages of *Constraints verified
-by a reference build* item 7. The published approved set is `devario-container-base` `1-2`
-(`devario-core/x86_64`, built 2026-12-04T08:48:58Z,
-`sha256:3dd38e4a6656f2b87593fd3f15f4000f7078fad763bf4708fee007e59a516a29`), whose `.db`
+by a reference build* item 7. The published approved set is `devario-container-base` `1-3`
+(`devario-core/x86_64`, built 2026-12-04T19:31:49Z,
+`sha256:0cd771944205544414f85c2bdcbd59066a527de4ed5cfa6bebd4bc4d41edfb19`), whose `.db`
 record and the repository API at `https://repo.seafoam-labs.org/api/v1/packages` agree on
-all 38 `depends` entries and their order.
+all 38 `depends` entries and their order. `1-3` differs from `1-2` only by dropping the
+inherited `alpm` sysusers entry and correcting the `DownloadUser` comment in
+`/etc/shelly.conf`, so the measured counts and sizes below describe both.
 
 | Set | Packages | Download | Installed |
 | --- | --- | --- | --- |
@@ -241,7 +244,7 @@ all 38 `depends` entries and their order.
 | `podman` alone | 124 | 258 MiB | 826 MiB |
 | Shelly floor: `shelly-cli` + `devario-filesystem` + `devario-keyring` | 88 | 156 MiB | 532 MiB |
 | previous `devario-container-base` 1-1 | 102 | 179 MiB | 618 MiB |
-| **approved container base set** (published `devario-container-base` 1-2) | 114 | 184 MiB | 633 MiB |
+| **approved container base set** (published `devario-container-base` 1-3) | 114 | 184 MiB | 633 MiB |
 | approved set + build essentials | 120 | 313 MiB | 1054 MiB |
 | approved set + dev tools, hand-written list | 140 | 406 MiB | 1300 MiB |
 | approved set + `devario-devel` | 152 | 440 MiB | 1472 MiB |
@@ -391,10 +394,11 @@ shipped container copy is the `devario-base` config with exactly two overrides
 (`DisableSandboxNetwork` added, `DownloadUser` removed), and
 `tests/test-container-base-recipe.py` in the upstream tree keeps the copies honest: it
 compares every config section against `devario-base` and stages both recipes' `package()`
-to guard the duplicated state directories, sysusers entry and socket activation links. It
-also requires the recipe to declare only the metadata a data-only meta package may carry,
-refuses `shelly` and `devario-base` in `depends`, and checks the committed `.SRCINFO`
-against `shelly build --makesrcinfo PKGBUILD`. `devario-core/devario-container-base/README.md`
+to guard the duplicated state directories and socket activation links, and to assert that the
+container set does not ship the `alpm` sysusers entry. It also requires the recipe to declare
+only the metadata a data-only meta package may carry, refuses `shelly` and `devario-base` in
+`depends`, and checks the committed `.SRCINFO` against `shelly build --makesrcinfo PKGBUILD`.
+`devario-core/devario-container-base/README.md`
 puts the same summary beside the recipe.
 The removal has a reason: the packaged copy sets `DownloadUser = shelly-downloader`, and
 nothing in this dependency set creates that user. RLPM only enters its download sandbox when
@@ -407,11 +411,10 @@ thrown away.
 The duplicated state directories and gpg-agent socket links are inert inside an OCI
 container, which has no systemd. They are there for the nspawn bootstrap root, which
 `systemd-nspawn` does boot and which then needs the same `/etc/shelly.d/gnupg` socket
-activation as an installed system. The `alpm` sysusers entry is different: it comes from
-Arch's pacman packaging (`u alpm - "Arch Linux Package Management" -` beside
-`DownloadUser = alpm` in `pacman.conf`) and nothing in the RLPM path resolves that user. It
-is carried only because `devario-base` ships it and the two recipes are kept in lockstep,
-which is why the publication gate does not require it.
+activation as an installed system. The `alpm` sysusers entry that `devario-base` ships is
+not duplicated: it belongs to Arch's packaging, where `DownloadUser = alpm` names it, and
+RLPM resolves its download sandbox user from `DownloadUser` instead (see the override
+above). `devario-container-base` `1-3` is the first version without it.
 
 The container copy also has to set `DisableSandboxNetwork` in `[options]`. RLPM runs
 hooks and scriptlets in a worker that unshares a network namespace unless this option is
@@ -454,7 +457,8 @@ like the table above. Recipe directories are keyed on `pkgbase`, not on package 
 the `shelly` pkgbase in `default/shelly/PKGBUILD` publishes `shelly`, `shelly-cli`,
 `shelly-flatpak-backend`, `shelly-notify` and `shelly-notify-none`, so looking for
 `shelly-cli/` finds nothing. Shelly itself is [Shelly-ALPM][shelly-alpm], whose default
-branch is `development`.
+branch is `development`; its devario-profile recipe stays in that tree rather than being
+copied here (see the second caveat below).
 
 Two provenance caveats, verified on 2026-12-03:
 
@@ -462,25 +466,30 @@ Two provenance caveats, verified on 2026-12-03:
    `devario-installer/` in the upstream tree but is published in `devario-core`, and
    `devario-installer` is not among the fourteen published repositories at all. Place
    `devario-container-base` under `devario-core/` so directory and publication target agree.
-2. **The published Shelly CLI is not reproducible from the upstream recipe tree.**
-   `default/shelly/PKGBUILD` is 3.3.0 and `devario-bleeding-edge/shelly/PKGBUILD` is 3.4.2,
-   but both build with `_shelly_path_profile=pacman` and ship no private libarchive. The
-   published `devario-core` `shelly-cli` 3.4.2-1 instead ships
-   `/usr/lib/libarchive-shelly.so.13` and depends on `acl`, `bzip2`, `expat`, `libb2`, `lz4`,
-   `openssl`, `xz`, `zlib` and `zstd`; it is built from Shelly-ALPM's own
-   `packaging/devario/PKGBUILD` (`_shelly_path_profile=devario`, vendored ICU-free
-   libarchive 3.8.11). The guard in `scripts/build-iso.sh` rejects any `shelly-key --help`
-   that does not report `/usr/share/shelly/keyrings`, which is exactly the pacman-profile
-   failure mode. Since the container's first-run keyring init and `shelly sync`/`install`
-   depend on that CLI, image builds must consume the published `devario-core` artifact (or
-   rebuild from `packaging/devario/`), never the pacman-profile recipes in this tree.
+2. **The devario-profile Shelly recipe lives in Shelly-ALPM, not in this tree.**
+   `packaging/devario/PKGBUILD` and `libarchive-shelly-cmake.patch` are the source of the
+   `devario-core` `shelly` family at 3.4.2-1: `_shelly_path_profile=devario`,
+   `_shelly_libalpm=false`, vendored libarchive 3.8.11, and a `.SRCINFO` regenerated beside
+   them. `Shelly-ALPM/docs/native-package-backends.md` documents
+   `shelly build ./packaging/devario/PKGBUILD`. The recipes in this tree —
+   `default/shelly/PKGBUILD` (3.3.0) and `devario-bleeding-edge/shelly/PKGBUILD` (3.4.2) —
+   both build `_shelly_path_profile=pacman` from a release tarball and ship no private
+   libarchive, so they are not interchangeable with it, and this tree cannot reproduce the
+   published `devario-core` Shelly artifacts: those are rebuilt from Shelly-ALPM. The guard
+   in `scripts/build-iso.sh` rejects any `shelly-key --help` that does not report
+   `/usr/share/shelly/keyrings`, which is exactly the pacman-profile failure mode. Since the
+   container's first-run keyring init and `shelly sync`/`install` depend on that CLI, image
+   builds must consume the published `devario-core` artifact (or rebuild from
+   `Shelly-ALPM/packaging/devario/`), never the pacman-profile recipes.
 
 ## Trust model
 
 - Repository databases are detached-signed (`<repo>.db.sig`) by the active signer listed in
   `repositories/defaults.json`, and each database entry carries `%SHA256SUM%` and
-  `%PGPSIG%`. The published databases are gzip-compressed tarballs named
-  `devario-<repo>.db` (not `<repo>.db`), holding one `desc` file per package.
+  `%PGPSIG%`. The published databases are gzip-compressed tarballs named after their
+  repository — `devario-core.db` at
+  `https://mirrors.seafoam-labs.org/devario-core/x86_64/devario-core.db`, with
+  `devario-core.db.sig` beside it — holding one `<package>-<version>/desc` file per package.
   `SigLevel = Required DatabaseOptional` inside a container was verified to work against
   the live repositories.
 - `packages/devario-keyring/` is the verification root at build time; its key verifies as
@@ -584,8 +593,10 @@ signed repositories. Everything below was observed in that setup.
    that build the published archives: measured 2026-12-04 with `scripts/verify-root-isa.py`
    over the assembled published `devario-container-base` 1-2 closure (114 packages
    extracted into one root, 1092 ELF files), 68.1% of the files declare a needed level, the
-   highest declared anywhere is x86-64-v3, and nothing declares anything above it. The
-   earlier 1-1 closure gave the same verdict (102 packages, 1067 files, 68.3% declared).
+   highest declared anywhere is x86-64-v3, and nothing declares anything above it. The 1-3
+   closure resolves the same 114 packages and the removed sysusers file is not ELF, so the
+   measurement carries over. The earlier 1-1 closure gave the same verdict (102 packages,
+   1067 files, 68.3% declared).
    Spot checks across the other repositories agree:
    `python`, `nodejs`, `gcc`, `podman`, `buildah`, `skopeo`, `crun`, `runc`, `conmon` and
    `iptables` all declare v3, and so do the eight CI conveniences in the approved set.
@@ -630,9 +641,14 @@ root, so a VM-style runner rather than a plain container runner.
 
 ## Work required before the first image
 
-1. Reproduce and resolve the silently skipped packages in an alternate-root transaction, or
-   pin the pipeline to build a root from a builder environment that does not hold the
-   requested packages. The inventory assertion must be part of the build either way.
+1. Narrowed to a constraint: `inventory()` in the pinned assembler
+   (`tools/devario-iso-builder/`, `builder.py`) already fails when any requested package was
+   not installed, and both existing consumers call it — the ISO path right after
+   `shelly install`, and `scripts/build-packages-core.py` with an additional set-equality
+   assertion. Reusing that primitive gives the image pipeline the same guard; a hand-rolled
+   `shelly install` into a target root would not. The skip itself remains an upstream Shelly
+   note (see *Constraints verified by a reference build* item 7) and no longer blocks the
+   first image.
 2. Done: the container package set is expressed once as
    `devario-core/devario-container-base` in the upstream recipe tree, with a byte-identical
    copy in this repository's `packages/`. The recipe owns the container `/etc/shelly.conf`
@@ -644,16 +660,21 @@ root, so a VM-style runner rather than a plain container runner.
    `base` provides/replaces, `DisableSandboxNetwork` set, `DownloadUser` absent, state
    directories and entrypoint installed, config and shared state in lockstep with
    `devario-base`). Exact version pins stay in the image inventory, not in `depends`.
-   `devario-container-base` `1-2` is published in `devario-core` and carries this recipe's
-   `depends` order, `/etc/shelly.conf` and entrypoint byte for byte.
-3. Reconcile the published Shelly CLI with its recipe provenance: the `devario-core`
-   artifact comes from Shelly-ALPM's `packaging/devario/PKGBUILD`, while the upstream
-   recipe tree only carries pacman-profile builds (see *Where recipe provenance is
-   checkable*). The entrypoint's keyring init and the trust-model guard both depend on
-   the Devario-profile CLI.
+   `devario-container-base` `1-3` is published in `devario-core` and carries the recipe's
+   `depends` order, `/etc/shelly.conf` and entrypoint byte for byte. It drops the inherited
+   `alpm` sysusers entry, which RLPM never resolves.
+3. Done: the devario-profile Shelly recipe stays in Shelly-ALPM's `packaging/devario/` as
+   its single source and is not duplicated into the packages tree. Its stale `.SRCINFO` is
+   regenerated at 3.4.2-1, `Shelly-ALPM/docs/native-package-backends.md` records that the
+   `devario-core` packages are built from it, and the provenance is written down here (see
+   *Where recipe provenance is checkable*). The `devario-core` artifacts `shelly`,
+   `shelly-cli`, `shelly-flatpak-backend`, `shelly-tui`, `shelly-notify` and
+   `shelly-notify-none` at 3.4.2-1 are rebuilt from that directory, not from the tree.
 4. Write the producer for `devario-bootstrap-x86_64.tar.zst` plus its signature, since
-   `scripts/build-packages-nspawn.sh` and `scripts/build-iso-controlled-nspawn.sh` already
-   require an immutable URL for it.
+   `scripts/build-packages-nspawn.sh` already requires an immutable URL for it. Build it on
+   the assembler primitive from item 1 and match the contract in *Building blocks that
+   already exist*: one top-level directory, a detached signature at `<url>.sig`, and the same
+   script emitting the OCI image so both lanes share one build.
 5. Confirm registry, signing credentials and tag scheme; the examples above assume GitHub
    Container Registry and `ghcr.io/seafoam-labs/devario`.
 6. Done: published images advertise **x86-64-v3**. It is the measured floor of the
@@ -664,16 +685,17 @@ root, so a VM-style runner rather than a plain container runner.
    not an image variant.
 7. Done: the approved container base set is the `devario-container-base` `depends` list of
    2026-12-04 — the original 30 names plus `jq`, `ripgrep`, `less`, `rsync`, `unzip`, `zip`,
-   `time` and `strace` — at 114 packages / 184 MiB download / 633 MiB installed, and `1-2`
-   is published so an image build can request it directly. The list was written against the
-   repository as it is (no `base`, `base-devel` or `cronie`; `devario-devel` as the
-   development meta; container tooling in `devario-development`; file-less bundles such as
-   `gcc-libs` and `devario-filesystem`), and a second image variant stays deferred with the
-   measured comparison recorded in *Package set and variants*.
-8. Decide whether package resolution is driven by the signed database or by the repository
-   API. The signed `.db` is the trust root and is enough to resolve and record an inventory
-   without invoking Shelly; the API is the cheaper pre-flight check and the easier way for
-   a human to verify what a build pulled.
+   `time` and `strace` — at 114 packages / 184 MiB download / 633 MiB installed, and `1-3`
+   is published so an image build can request it directly.
+   The list was written against the repository as it is (no `base`, `base-devel` or
+   `cronie`; `devario-devel` as the development meta; container tooling in
+   `devario-development`; file-less bundles such as `gcc-libs` and `devario-filesystem`),
+   and a second image variant stays deferred with the measured comparison recorded in
+   *Package set and variants*.
+8. Done: package resolution is driven by the signed `.db` files, which are the trust root;
+   the repository API stays a pre-flight check and the easier way for a human to verify what
+   a build pulled. The build records the resolved inventory and the database
+   `etag`/`last-modified` it resolved against (section *Repository snapshots and pinning*).
 9. Done: `scripts/verify-container-base-package.sh` gates the published artifact the way the
    `devario-base` block in `scripts/validate.sh` gates that package; `scripts/validate.sh`
    runs it over every `repo/core/devario-container-base-[0-9]*.pkg.tar.zst` it finds, and
@@ -688,11 +710,9 @@ root, so a VM-style runner rather than a plain container runner.
    absent). It also compares the packaged config and entrypoint byte for byte with
    `packages/`. That copy is still kept in step with `devario-core/devario-container-base/`
    by hand, and neither tree guards that step. `tests/test-container-base-package.py` builds
-   archives from the recipe and proves each rejection, including that a missing
-   `usr/lib/sysusers.d/alpm.conf` still passes: that entry is Arch's pacman convention and
-   RLPM resolves its download sandbox user from `DownloadUser` instead. The published `1-2`
-   archive passes the gate unchanged (verified 2026-12-04).
-   The upstream test still stops at the staging directory, so this gate and the repository
+   archives from the recipe and proves each rejection. The published `1-3` archive passes the
+   gate unchanged (verified 2026-12-04), as `1-2` did before the sysusers cleanup. The
+   upstream test still stops at the staging directory, so this gate and the repository
    signature check are what stand between a packaging regression and a base image without a
    package manager configuration.
 
