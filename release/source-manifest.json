@@ -12,17 +12,17 @@
       "id": "devario-iso-builder-b4cbf2d7",
       "path": "tools/devario-iso-builder/devario-iso-builder.tar.gz",
       "kind": "build-tool-source",
-      "size": 28883,
-      "sha256": "6379828633e06bf13820a76467ef7ef0accc7fbe1cf0dfe1ad08d2dbc8f53d23",
+      "size": 24994,
+      "sha256": "f32029948129006514c473cf54b37780e542626ee6d1c15035a630792d80bfed",
       "upstream": {
         "url": "https://github.com/Seafoam-Labs/devario-iso-builder",
-        "revision": "084ffe6c3d45a98e131f83558f0e43467691b05e"
+        "revision": "11995fc0a08b3520a4a5908e16a1ba59e1259811"
       },
       "declaredLicenses": [
         "GPL-3.0-or-later"
       ],
       "correspondingSource": true,
-      "notes": "Local RLPM integration, locale catalog, and overlay symlink changes against the upstream base revision are retained as LOCAL-CHANGES.patch inside the source archive. The archive SHA-256 pins the complete modified source."
+      "notes": "The archive is a plain snapshot of the upstream revision; the former LOCAL-CHANGES.patch content (RLPM integration, private /dev, locale catalog, overlay symlink checks) is committed upstream, and the revision also discards package backup siblings of overlay-owned configuration. The archive SHA-256 pins the complete source."
     }
   ]
 }

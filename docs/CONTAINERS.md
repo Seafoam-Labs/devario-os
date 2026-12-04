@@ -96,6 +96,7 @@ What Devario takes from them:
 | Signed rootfs archive contract (consumer only) | `scripts/build-packages-nspawn.sh`, `scripts/build-iso-controlled-nspawn.sh` | Downloads `devario-bootstrap-x86_64.tar.zst` plus `.sig`, verifies it with `gpgv` against `packages/devario-keyring/devario.gpg`, extracts with `bsdtar --numeric-owner`. No producer exists in this repository |
 | Package repository API | [OpenAPI schema][repo-openapi] | Read-only index over the same published repositories (next section) |
 | Published-root ISA gate | `scripts/verify-root-isa.py`, `tests/test-root-isa.py` | Scans every ELF file in a directory or package archive, gates on the `x86 ISA needed` GNU property, and states how much of the root the notes cannot prove |
+| Assembled-image ISA gate | `scripts/verify-image-isa.sh`, `tests/test-image-isa.py` | Called by `scripts/build-iso.sh` after the builder succeeds; gates the assembled root at v3, writes `IMAGE-ISA.json` beside the image, and deletes the ISO if the root exceeds the baseline |
 
 The rootfs archive stage below closes that producer gap, so one build feeds both the
 container registry and the controlled builders. `DEVARIO_BOOTSTRAP_URL` must be an
@@ -649,7 +650,8 @@ root, so a VM-style runner rather than a plain container runner.
 6. Done: published images advertise **x86-64-v3**. It is the measured floor of the
    repositories (item 8 above), it applies to the ISO for the same reason, and
    `scripts/verify-root-isa.py` gates every assembled root at that level with its coverage
-   stated. No v2/v1 lane exists or is planned: that would take a repository build profile,
+   stated; `scripts/build-iso.sh` enforces it on the ISO root through
+   `scripts/verify-image-isa.sh`, which removes the image if the gate fails. No v2/v1 lane exists or is planned: that would take a repository build profile,
    not an image variant.
 7. Done: the approved container base set is the `devario-container-base` `depends` list of
    2026-12-04 — the original 30 names plus `jq`, `ripgrep`, `less`, `rsync`, `unzip`, `zip`,
