@@ -1,7 +1,7 @@
 # Maintainer: Devario maintainers
 pkgname=devario-system-integration
 pkgver=1
-pkgrel=7
+pkgrel=8
 pkgdesc="Devario GPU services and desktop system integration"
 arch=('any')
 url="https://github.com/Seafoam-Labs/devario-os"
@@ -63,7 +63,7 @@ sha256sums=(
   'f78d09522fa6fedab6c7ea95b4532908ae76b0b00b542a9dc950cb072d813cfb'
   '6d91c86fc41465665fb01ae6669ec03b03e3aabf948db7a63af1f92a9244ef6d'
   '5d88052d77f5c78cae8bcd65259ea5309809caca6a555ef8e8c082c50c42ba75'
-  '06d15fdb2a477256f2abcd5e98bf32ac68527134b5870b30346285f442e72ec7'
+  'b7e5b548012a070f2876b7713c31fb0461149ab371ddb4f3ed578aa06113e570'
   'ec8e672fb2e7a451bd97ca9ccbc4ade0a91a7f0e097a5e3a6ce99ec144871807'
   '84543e1657e7e36205ffabbaaad0575a6c895b1c6f7b464724c0d94b5bb55bf6'
   '271e59b1fe07474aa8626ff739832b255827f5302fbde690d0ed8fd1a5d94bb7'
