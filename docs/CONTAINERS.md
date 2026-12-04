@@ -1,8 +1,11 @@
 # Devario Container Images
 
-Status: design proposal. The `devario-container-base` recipe (work item 2) is implemented
-in the upstream recipe tree and under `packages/`; no container pipeline is implemented in
-this repository yet, and the constraints below come from a non-authoritative reference build.
+Status: design proposal with an agreed package set and an agreed ISA baseline (items 6 and
+7 of *Work required before the first image*). The `devario-container-base` recipe (work item
+2) is implemented in the upstream recipe tree and under `packages/`, and version `1-1` is
+published in `devario-core`; `1-2` adds the eight approved CI conveniences and is not
+published yet. No container pipeline is implemented in this repository, and the constraints
+below come from a non-authoritative reference build.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -92,6 +95,7 @@ What Devario takes from them:
 | Runtime configuration template | `iso/shelly.runtime.conf` | Becomes `/etc/shelly.conf` in the image with `@DEVARIO_CORE_*@` substituted |
 | Signed rootfs archive contract (consumer only) | `scripts/build-packages-nspawn.sh`, `scripts/build-iso-controlled-nspawn.sh` | Downloads `devario-bootstrap-x86_64.tar.zst` plus `.sig`, verifies it with `gpgv` against `packages/devario-keyring/devario.gpg`, extracts with `bsdtar --numeric-owner`. No producer exists in this repository |
 | Package repository API | [OpenAPI schema][repo-openapi] | Read-only index over the same published repositories (next section) |
+| Published-root ISA gate | `scripts/verify-root-isa.py`, `tests/test-root-isa.py` | Scans every ELF file in a directory or package archive, gates on the `x86 ISA needed` GNU property, and states how much of the root the notes cannot prove |
 
 The rootfs archive stage below closes that producer gap, so one build feeds both the
 container registry and the controlled builders. `DEVARIO_BOOTSTRAP_URL` must be an
@@ -163,7 +167,10 @@ unaffected, and the image pipeline should reuse it rather than shellystrap.
    the repository database signature with `gpgv --keyring
    packages/devario-keyring/devario.gpg` before any transaction, then assert the installed
    inventory twice: with `inventory()` from the assembler, and with `shelly -Q` run against
-   the target root's `DBPath`.
+   the target root's `DBPath`. Gate the assembled root with
+   `scripts/verify-root-isa.py --max-level 3 --json <inventory-directory>/isa.json` and keep
+   the JSON report beside the image digest (item 8 of *Constraints verified by a reference
+   build*).
 2. **Archive stage.** `tar --numeric-owner --xattrs --acls --sort=name
    --mtime=@$SOURCE_DATE_EPOCH --clamp-mtime` piped to `zstd --long -19`, plus `sha256sum`
    and a detached GPG signature. This is the artifact the nspawn bootstrap contract
@@ -201,29 +208,66 @@ devario-base -> inxi -> perl, pciutils
 why the container recipe below must not do the same: two packages claiming `base`
 makes every later dependency statement ambiguous.
 
-Measured on 2026-12-02 by resolving dependencies against the signed databases of
-all eight repositories enabled by `repositories/defaults.json` and
-`iso/shelly.runtime.conf`; download and installed columns are sums of `%CSIZE%`
-and `%ISIZE%`:
+Measured on 2026-12-04 against the signed `.db` files of the eight repositories enabled
+by `repositories/defaults.json` and `iso/shelly.runtime.conf` (each database verifies with
+`gpgv` against `packages/devario-keyring/devario.gpg`); download and installed columns are
+sums of `%CSIZE%` and `%ISIZE%`, and every row includes the meta package it requests. The
+resolver is a port of `Shelly.Rlpm/src/structs/Resolver.zig`, `PackageRelation.zig` and
+`Version.zig`: a dependency already satisfied by a selected package is skipped, a literal
+package name is preferred over a virtual provider, provider lists follow repository order,
+and `Version.compareStrings` lets `name=1.2` match version `1.2-4` because pkgrel is
+ignored when the dependency omits it. Each archive in the approved set was then downloaded
+and compared to its database `%SHA256SUM%` (114 of 114 matched), so these are published
+numbers rather than estimates. The build's own recorded inventory remains the authority:
+only a live transaction can surface the silently skipped packages of *Constraints verified
+by a reference build* item 7.
 
 | Set | Packages | Download | Installed |
 | --- | --- | --- | --- |
-| `devario-base` (the ISO base profile) | 302 | 556 MiB | 1958 MiB |
-| `shelly` meta alone (GUI stack) | 257 | 511 MiB | 1751 MiB |
-| `shelly-cli` meta alone | 86 | 172 MiB | 582 MiB |
-| explicit container base set | 128 | 207 MiB | 731 MiB |
-| explicit base + dev tools | 156 | 418 MiB | 1346 MiB |
-| `devario-devel` meta alone | 130 | 400 MiB | 1341 MiB |
-| `podman` alone | 119 | 253 MiB | 807 MiB |
+| `devario-base` (the ISO base profile) | 304 | 557 MiB | 1957 MiB |
+| `shelly` meta alone (GUI stack) | 261 | 513 MiB | 1755 MiB |
+| `devario-devel` meta alone | 133 | 400 MiB | 1342 MiB |
+| `podman` alone | 124 | 258 MiB | 826 MiB |
+| Shelly floor: `shelly-cli` + `devario-filesystem` + `devario-keyring` | 88 | 156 MiB | 532 MiB |
+| published `devario-container-base` 1-1 | 102 | 179 MiB | 618 MiB |
+| **approved container base set** (`devario-container-base` 1-2) | 114 | 184 MiB | 633 MiB |
+| approved set + build essentials | 120 | 313 MiB | 1054 MiB |
+| approved set + dev tools, hand-written list | 140 | 406 MiB | 1300 MiB |
+| approved set + `devario-devel` | 152 | 440 MiB | 1472 MiB |
+| approved set + `podman buildah skopeo` | 148 | 352 MiB | 1117 MiB |
 
-The explicit container base set is a shell plus `shelly-cli`, `devario-filesystem`
-(which provides the `filesystem` hierarchy), `devario-keyring`, CA certificates,
-`curl`, `gnupg`, `pinentry`, `libarchive`, `sqlite`, `openssl`, `shadow`/`pam`, and the
-usual file and text tools. The dev-tools variant adds `gcc`, `make`, `patch`, `fakeroot`,
-`pkgconf`, `git`, `python`, `nodejs`, `ripgrep`, `jq`, `rsync`, `unzip`, `zip`, `time` and
-`strace`. Selecting `shelly-cli` instead of `shelly` keeps `git`, `gnupg`, `curl`,
-`sqlite`, `sudo` and `openssl`, which a build or CI image needs, and drops `gtk4`,
-`mesa`, `llvm-libs` and `flatpak`.
+The approved base set is a shell plus `shelly-cli`, `devario-filesystem` (which provides
+the `filesystem` hierarchy), `devario-keyring`, CA certificates, `curl`, `gnupg`,
+`pinentry`, `libarchive`, `sqlite`, `openssl`, `shadow`/`pam`, the usual file and text
+tools, and eight CI conveniences (`jq`, `ripgrep`, `less`, `rsync`, `unzip`, `zip`, `time`,
+`strace`) added by the item 7 decision. Selecting `shelly-cli` instead of `shelly` keeps
+`git`, `gnupg`, `curl`, `sqlite`, `sudo` and `openssl`, which a build or CI image needs,
+and drops `gtk4`, `mesa`, `llvm-libs` and `flatpak`.
+
+**The set cannot be shrunk much further, because its size is Shelly's dependency graph, not
+the list.** The floor costs 532 MiB installed of the approved 633 MiB, so every tool the
+recipe names beyond those three packages accounts for about 100 MiB in total, and the eight
+conveniences cost 15 MiB over recipe `1-1`. The installed-size leaders are transitive, and
+each traces back either to `shelly-cli` or to an explicit entry of this recipe:
+
+| Installed | Chain |
+| --- | --- |
+| 74 MiB `perl`, 7 MiB `db5.3` | `shelly-cli -> git -> perl -> db5.3` |
+| 45 MiB `icu`, 3 MiB `libxml2` | recipe `libarchive -> libxml2>=2.7.3 -> icu` |
+| 44 MiB `leancrypto`, 9 MiB `gnutls` | `shelly-cli -> gnupg -> gnutls -> leancrypto` |
+| 39 MiB `glib2`, 1 MiB `pinentry` | `shelly-cli -> gnupg -> pinentry -> libsecret -> glib2` |
+| 12 MiB `tpm2-tss` | `shelly-cli -> gnupg -> tpm2-tss` |
+
+`libarchive` is the one entry a future image-only variant could reconsider — dropping it
+removes `libxml2` and `icu` with it, 51 MiB installed — but it stays, because the same
+recipe feeds the nspawn bootstrap root, which runs package builds that need `bsdtar`.
+Shelly's own CLI links a private `libarchive-shelly.so.13` and publishes no `libarchive.so`
+provision, so nothing else in the set can satisfy that dependency either.
+
+A second image variant stays deferred, as decided in item 7. If it returns, prefer a
+hand-written list over the `devario-devel` meta: the meta is 172 MiB installed heavier for
+`systemd`, `dbus`, `gdb`, `kbd`, `kmod`, `cpio`, `gettext` and `texinfo`, which a container
+has no use for, while `devario-devel` is the option that needs no list to maintain.
 
 Two properties of the published set shape any hand-written list. There is no `base`
 or `base-devel`: the development meta is `devario-devel`. And dozens of dependency
@@ -250,7 +294,7 @@ and state the base image has to own*):
 # Maintainer: Devario maintainers
 pkgname=devario-container-base
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc="Package set for a Devario OCI base image and nspawn bootstrap root"
 arch=('any')
 url="https://github.com/Seafoam-Labs/devario-os"
@@ -260,6 +304,7 @@ depends=(
   'tar' 'gawk' 'findutils' 'diffutils' 'file' 'procps-ng' 'psmisc' 'which' 'shadow'
   'bzip2' 'gzip' 'xz' 'zstd' 'licenses' 'ca-certificates-mozilla'
   'ca-certificates-utils' 'curl' 'openssl' 'libarchive' 'gnupg' 'git' 'sudo' 'sqlite'
+  'jq' 'ripgrep' 'less' 'rsync' 'unzip' 'zip' 'time' 'strace'
 )
 backup=('etc/shelly.conf')
 # source=('shelly.conf' 'devario-container-entrypoint') and package() are omitted:
@@ -268,16 +313,19 @@ backup=('etc/shelly.conf')
 # has to own*.
 ```
 
-Every name in the `depends` list exists in the published repositories (re-checked against
-the API on 2026-12-03: all thirty resolve in `devario-core` alone). The entries stay bare
-names or minimums, like `devario-base`: the repositories roll continuously and the upstream
-recipe tree has no precedent for exact cross-package version pins, so pinning every entry
-to `name=epoch:version-pkgrel` inside the recipe would break the meta package on every
+Every name in the `depends` list exists in the published repositories, re-checked against
+the signed databases on 2026-12-04: thirty-five of the thirty-eight resolve in
+`devario-core`, while `zip` is published in `devario-development` and `time` and `unzip` in
+`devario-utilities`. That is intentional and it is a load-bearing fact about the recipe:
+`devario-container-base` lives in `devario-core` but pulls from three repositories, so a
+build that enables only `devario-core` and `devario-libs` cannot install it. The entries
+stay bare names or minimums, like `devario-base`: the repositories roll continuously and the
+upstream recipe tree has no precedent for exact cross-package version pins, so pinning every
+entry to `name=epoch:version-pkgrel` inside the recipe would break the meta package on every
 dependency bump. Exact pins belong to the image build's requested set and recorded
-inventory instead (section *Repository snapshots and pinning*). The list is the draft
-direct set; `pinentry` and `pam` arrive transitively through `gnupg` and `shadow`, so they
-are not repeated here, and the size table above has to be re-measured once the recipe is
-final. The recipe is listed in `RECIPES` in `scripts/build-packages-core.py:16`,
+inventory instead (section *Repository snapshots and pinning*). `pinentry` and `pam` arrive
+transitively through `gnupg` and `shadow`, so they are not repeated in the list. The recipe
+is listed in `RECIPES` in `scripts/build-packages-core.py:16`,
 the list that decides which `packages/` recipes get built and published, **and** in the
 data-only skip tuple at `scripts/build-packages-core.py:43` (alongside `devario-filesystem`,
 `devario-keyring`, `devario-base` and `devario-system-integration`), so its runtime
@@ -287,11 +335,27 @@ never reaches the repository the image stage resolves against.
 Pin exact package names and versions for reproducibility, in the form
 `name=epoch:version-pkgrel` that `scripts/build-packages-core.py` already passes to Shelly.
 These pins apply to the image build's requested set and inventory, not to the recipe's
-`depends` list. Never resolve a bare name where a `-git` package provides it. That is not hypothetical:
-`shelly-git` provides `shelly=3.1.6.r85.gf264eae4`, so `devario-base`'s dependency
-`shelly>=3.1.6-2` is satisfiable by either package, and the published metas already avoid
-the ambiguity by pinning exactly — `shelly` 3.4.2-1 depends on `shelly-cli=3.4.2-1` and
-`shelly-flatpak-backend=3.4.2-1`.
+`depends` list. `Resolver.zig` also accepts a repository-qualified target,
+`devario-core/shelly-cli=3.4.2-1`, which is the form to pin when a name is published in more
+than one repository at different versions (trap 2 of *The repository API*). Two ordering
+rules follow from the same file and both belong to the requested set, not only to the
+recipe:
+
+- Request `devario-container-base` (or the packages in its `depends` order) rather than an
+  alphabetized list. `glibc` and `fakeroot` depend on the bare name `filesystem`, and
+  `choose()` prefers a literal package of that name over a virtual provider unless a
+  selected package already satisfies the dependency. `devario-filesystem` provides
+  `filesystem=2026.09.23` and conflicts with `filesystem`, so it wins only by being
+  requested first — otherwise the transaction installs the package it conflicts with.
+- Never resolve a bare name where a `-git` package provides it. That is not hypothetical:
+  `shelly-git` provides `shelly=3.1.6.r85.gf264eae4`, so `devario-base`'s dependency
+  `shelly>=3.1.6-2` is satisfiable by either package, and the published metas already avoid
+  the ambiguity by pinning exactly — `shelly` 3.4.2-1 depends on `shelly-cli=3.4.2-1` and
+  `shelly-flatpak-backend=3.4.2-1`. `shelly-cli-git` provides `shelly-cli=3.1.6.r85.gf264eae4`,
+  so the risk reaches this recipe too; the approved set is safe because `choose()` takes the
+  literal `devario-core/shelly-cli` 3.4.2-1 before consulting any provider, and because
+  `shelly-cli` 3.4.2-1 lists `shelly-cli-git` in its conflicts. Both facts are worth
+  re-asserting from the recorded inventory of every image build.
 
 ### Configuration and state the base image has to own
 
@@ -305,9 +369,9 @@ against the published archives (the API's `files` list) and the upstream recipe 
 | `devario-base` | `/etc/shelly.conf` (with `backup=('etc/shelly.conf')`), the directories `/etc/shelly.d/gnupg`, `/etc/shelly.d/hooks`, `/usr/share/rlpm/hooks`, `/var/cache/shelly/pkg`, `/var/lib/shelly`, `/usr/lib/sysusers.d/alpm.conf` (`u alpm - "Shelly Package Management" -`), and `sockets.target.wants` symlinks for the `@etc-shelly.d-gnupg` gpg-agent/dirmngr/keyboxd sockets |
 
 Since a container base deliberately excludes `devario-base`, the image build owns that
-configuration: the `devario-container-base` recipe should ship a container-appropriate
-`/etc/shelly.conf` and create the state directories, instead of the image stage
-hand-writing files. Two things to keep in mind while writing it. The packaged
+configuration: the `devario-container-base` recipe ships a container-appropriate
+`/etc/shelly.conf` and creates the state directories, instead of the image stage
+hand-writing files. Two facts about that copy matter. The packaged
 `/etc/shelly.conf` and this repository's `iso/shelly.runtime.conf` are near-copies of the
 same policy that have already drifted — `ParallelDownloads = 5` versus `100`, and the ISO
 copy drops `DownloadUser` and `RestartPolicy` — and `scripts/build-packages-core.py` holds
@@ -316,12 +380,21 @@ shipped container copy is the `devario-base` config with exactly two overrides
 (`DisableSandboxNetwork` added, `DownloadUser` removed), and
 `tests/test-container-base-recipe.py` in the upstream tree keeps the copies honest: it
 compares every config section against `devario-base` and stages both recipes' `package()`
-to guard the duplicated state directories, sysusers entry and socket activation links.
-And the packaged copy sets
-`DownloadUser = shelly-downloader`, while the recipe's sysusers entry creates `alpm`;
-which package owns that user needs maintainer confirmation, and until then a container
-configuration should omit `DownloadUser` (the reference build did exactly that, and
-`shelly sync` worked).
+to guard the duplicated state directories, sysusers entry and socket activation links. It
+also requires the recipe to declare only the metadata a data-only meta package may carry,
+refuses `shelly` and `devario-base` in `depends`, and checks the committed `.SRCINFO`
+against `shelly build --makesrcinfo PKGBUILD`. `devario-core/devario-container-base/README.md`
+puts the same summary beside the recipe.
+The removal has a reason: the packaged copy sets `DownloadUser = shelly-downloader`, while
+nothing in this dependency set creates that user and the recipe's own sysusers entry creates
+`alpm` instead. An ephemeral root therefore downloads as root, which is what the reference
+build did with a working `shelly sync`. Which package owns `shelly-downloader` stays a
+question for an installed system, not for a root that is thrown away.
+
+The duplicated state directories, the `alpm` sysusers entry and the gpg-agent socket links
+are inert inside an OCI container, which has no systemd. They are there for the nspawn
+bootstrap root, which `systemd-nspawn` does boot and which then needs the same
+`/etc/shelly.d/gnupg` socket activation as an installed system.
 
 The container copy also has to set `DisableSandboxNetwork` in `[options]`. RLPM runs
 hooks and scriptlets in a worker that unshares a network namespace unless this option is
@@ -489,12 +562,30 @@ signed repositories. Everything below was observed in that setup.
    `scripts/build-iso.sh` ("Shelly currently succeeds even when an explicitly requested
    package is not available"), and it makes the post-transaction inventory assertion
    mandatory, not optional.
-8. Repository binaries carry an x86-64-v3 baseline (`scripts/build-packages-core.py`,
-   enforced for Calamares by `packages/calamares/verify-isa.py`), while externally built
-   packages use `-march=x86-64` (`scripts/build-packages-nspawn.sh`). A Devario image can
-   therefore raise SIGILL on older x86-64 hosts. The baseline must be stated in the image
-   documentation and, if CI fleets matter, a v2/v1 variant has to be built and tagged
-   explicitly rather than assumed.
+8. Repository binaries carry an x86-64-v3 baseline, and this repository is not what sets
+   it. `scripts/build-packages-core.py:180` passes `-march=x86-64-v3`, and so do the workers
+   that build the published archives: measured 2026-12-04 with `scripts/verify-root-isa.py`
+   over the assembled `devario-container-base` 1-1 closure (102 packages, 1067 ELF files),
+   68.3% of the files declare a needed level, the highest declared anywhere is x86-64-v3,
+   and nothing declares anything above it. Spot checks across the other repositories agree:
+   `python`, `nodejs`, `gcc`, `podman`, `buildah`, `skopeo`, `crun`, `runc`, `conmon` and
+   `iptables` all declare v3, and so do the eight CI conveniences in the approved set.
+   `glibc`, `coreutils`, `openssl`, `libgcrypt`, `leancrypto`, `nodejs` and `xxhash` also
+   contain x86-64-v4 (AVX-512) instructions, visible only in the `x86 ISA used` property, so
+   they are runtime-dispatched paths that a v3 CPU never executes.
+
+   Three consequences. Images advertise x86-64-v3 and state it in their documentation. A v2
+   or v1 image cannot be produced here at all: the floor belongs to the repositories, so a
+   second baseline needs a v2 build profile upstream, not a variant tag downstream. And the
+   absence of the needed property is not proof of compatibility — binutils and GCC emit it,
+   Zig, Rust and Go objects generally do not, which is why 31.7% of the scanned files
+   (including `shelly-cli`, `ripgrep`, `libunwind`, `oniguruma` and `popt`) are unproven
+   rather than clean. `scripts/verify-root-isa.py` therefore reports its coverage alongside
+   its verdict; `packages/calamares/verify-isa.py` applies the same rule to one recipe's
+   payload at build time. Externally built packages default to `-march=x86-64`
+   (`scripts/build-packages-nspawn.sh`), so a root assembled from both producers is still
+   held to whatever the highest archive in it requires — which is why the gate scans the
+   whole root instead of trusting a build-time flag.
 
 ## Reproducibility
 
@@ -532,7 +623,8 @@ root, so a VM-style runner rather than a plain container runner.
    `base` provides/replaces, `DisableSandboxNetwork` set, `DownloadUser` absent, state
    directories and entrypoint installed, config and shared state in lockstep with
    `devario-base`). Exact version pins stay in the image inventory, not in `depends`.
-   The set itself still needs maintainer agreement (item 7).
+   `devario-container-base` 1-1 is published in `devario-core`; the item 7 additions land as
+   `1-2`, which still needs a build and publication before the first image.
 3. Reconcile the published Shelly CLI with its recipe provenance: the `devario-core`
    artifact comes from Shelly-ALPM's `packaging/devario/PKGBUILD`, while the upstream
    recipe tree only carries pacman-profile builds (see *Where recipe provenance is
@@ -543,17 +635,32 @@ root, so a VM-style runner rather than a plain container runner.
    require an immutable URL for it.
 5. Confirm registry, signing credentials and tag scheme; the examples above assume GitHub
    Container Registry and `ghcr.io/seafoam-labs/devario`.
-6. Confirm the x86-64 baseline that published images will advertise.
-7. Agree the published package set with the maintainers. `devario-base` is the ISO's base
-   profile and is too large for a container image, so someone has to own the explicit list
-   in section *Package set and variants*. That list has to be written against the repository
-   as it is: no `base` or `base-devel` (`devario-devel` is the development meta), no `cronie`,
-   container tooling published in `devario-development`, and metas like `gcc-libs` that
-   carry no files of their own.
+6. Done: published images advertise **x86-64-v3**. It is the measured floor of the
+   repositories (item 8 above), it applies to the ISO for the same reason, and
+   `scripts/verify-root-isa.py` gates every assembled root at that level with its coverage
+   stated. No v2/v1 lane exists or is planned: that would take a repository build profile,
+   not an image variant.
+7. Done: the approved container base set is the `devario-container-base` `depends` list of
+   2026-12-04 — the original 30 names plus `jq`, `ripgrep`, `less`, `rsync`, `unzip`, `zip`,
+   `time` and `strace` — at 114 packages / 184 MiB download / 633 MiB installed. The
+   remaining work is administrative: publish `1-2`. The list was written against the
+   repository as it is (no `base`, `base-devel` or `cronie`; `devario-devel` as the
+   development meta; container tooling in `devario-development`; file-less bundles such as
+   `gcc-libs` and `devario-filesystem`), and a second image variant stays deferred with the
+   measured comparison recorded in *Package set and variants*.
 8. Decide whether package resolution is driven by the signed database or by the repository
    API. The signed `.db` is the trust root and is enough to resolve and record an inventory
    without invoking Shelly; the API is the cheaper pre-flight check and the easier way for
    a human to verify what a build pulled.
+9. Gate the published `devario-container-base` artifact the way `scripts/validate.sh` gates
+   `devario-base` — `etc/shelly.conf`, `usr/lib/sysusers.d/alpm.conf`, the state directories
+   and the `backup` line, plus `usr/bin/devario-container-entrypoint`. The upstream test
+   stages `package()` in a scratch directory and never inspects the archive that reaches the
+   repository the image build resolves against, so a publication-side check is the only thing
+   standing between a packaging regression here and a base image without a package manager
+   configuration. That check also has no guard for the `packages/` copy: `PKGBUILD`,
+   `shelly.conf` and `devario-container-entrypoint` are kept identical to
+   `devario-core/devario-container-base/` by hand.
 
 ## References
 

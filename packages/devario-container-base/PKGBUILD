@@ -2,7 +2,7 @@
 
 pkgname=devario-container-base
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc="Package set for a Devario OCI base image and nspawn bootstrap root"
 arch=('any')
 url="https://github.com/Seafoam-Labs/devario-os"
@@ -11,6 +11,12 @@ license=('GPL-3.0-or-later')
 # Direct dependency set shared by the container image and the nspawn bootstrap
 # root. Exact versions are pinned by the image build's recorded inventory, not
 # here; the repositories roll continuously.
+#
+# devario-filesystem must stay first. glibc depends on the bare name
+# `filesystem`, and Shelly only skips the lookup when an already-selected
+# package satisfies the dependency; a literal package of that name is otherwise
+# preferred over this package's provision (Shelly.Rlpm/src/structs/Resolver.zig,
+# choose()), which would pull the conflicting `filesystem` package instead.
 depends=(
   'devario-filesystem'
   'devario-keyring'
@@ -42,10 +48,23 @@ depends=(
   'git'
   'sudo'
   'sqlite'
+  # CI conveniences. Measured 2026-12-04 against the signed databases: these
+  # eight names add 12 packages and 15 MiB installed, on top of a 618 MiB set
+  # whose first 532 MiB belongs to shelly-cli, devario-filesystem and
+  # devario-keyring. `zip` is published in devario-development and `time` and
+  # `unzip` in devario-utilities, so the set intentionally spans repositories.
+  'jq'
+  'ripgrep'
+  'less'
+  'rsync'
+  'unzip'
+  'zip'
+  'time'
+  'strace'
 )
 backup=('etc/shelly.conf')
 source=('shelly.conf' 'devario-container-entrypoint')
-sha256sums=('1b4daa7e648ff39792d31b3b412ce7f2c814bc88f4c6b7417b7cfc10a53eb686'
+sha256sums=('3e9e5c90ad808d2bb95f72a6bb11f463e18dbe7454aaca25eab17fa930e9c1b2'
             'c2ab765551d119a3a0255a2e6b1f86bdf2d86858e9cf483bf6947c4153c7cd32')
 
 package() {
@@ -57,8 +76,12 @@ package() {
     "$pkgdir/usr/share/rlpm/hooks" "$pkgdir/var/cache/shelly/pkg" "$pkgdir/var/lib/shelly"
   printf '%s\n' 'u alpm - "Shelly Package Management" -' | \
     install -Dm644 /dev/stdin "$pkgdir/usr/lib/sysusers.d/alpm.conf"
-  # devario-base ships these socket activation links on an installed system.
-  # The container set excludes devario-base, so it carries the same links.
+  # devario-base ships the sysusers entry and these socket activation links on
+  # an installed system, and the container set excludes devario-base, so they
+  # are duplicated here. Inside an OCI container they are inert, because this
+  # set has no systemd; they are for the nspawn bootstrap root, which
+  # systemd-nspawn boots and which then needs the alpm user and the gpg-agent
+  # sockets for /etc/shelly.d/gnupg.
   local unit wantsdir="$pkgdir/usr/lib/systemd/system/sockets.target.wants"
   install -dm755 "$wantsdir"
   for unit in dirmngr gpg-agent gpg-agent-browser gpg-agent-extra gpg-agent-ssh keyboxd; do

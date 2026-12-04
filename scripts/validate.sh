@@ -161,6 +161,8 @@ required_files=(
   "$project_dir/packages/calamares/verify-isa.py"
   "$script_dir/verify-calamares-isa.sh"
   "$project_dir/tests/test-calamares-isa.py"
+  "$script_dir/verify-root-isa.py"
+  "$project_dir/tests/test-root-isa.py"
   "$project_dir/packages/calamares/0001-devario-wayland-runtime.patch"
   "$project_dir/packages/calamares/0003-devario-update-warning.patch"
   "$project_dir/tests/test-calamares-update-warning.py"
@@ -323,6 +325,9 @@ if ! python3 "$project_dir/tests/test-calamares-theme.py"; then
 fi
 if ! python3 "$project_dir/tests/test-calamares-isa.py"; then
   fail 'Calamares x86-64-v3 artifact gate tests failed'
+fi
+if ! python3 "$project_dir/tests/test-root-isa.py"; then
+  fail 'Root x86-64-v3 ISA gate tests failed'
 fi
 if [[ -e "$profile_dir/airootfs/etc/calamares/branding/devario" ]]; then
   fail "Calamares branding must have a single source under /usr/share"
