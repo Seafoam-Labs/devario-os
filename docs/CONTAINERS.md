@@ -2,10 +2,10 @@
 
 Status: design proposal with an agreed package set and an agreed ISA baseline (items 6 and
 7 of *Work required before the first image*). The `devario-container-base` recipe (work item
-2) is implemented in the upstream recipe tree and under `packages/`, and version `1-1` is
-published in `devario-core`; `1-2` adds the eight approved CI conveniences and is not
-published yet. No container pipeline is implemented in this repository, and the constraints
-below come from a non-authoritative reference build.
+2) is implemented in the upstream recipe tree and under `packages/`, and `1-2` — the approved
+set, including the eight CI conveniences — is published in `devario-core` and verified against
+the repository signing key. No container pipeline is implemented in this repository, and the
+constraints below come from a non-authoritative reference build.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -125,7 +125,10 @@ return RFC 9457 problem details on error.
   package, adding `depends`, `conflicts`, `replaces`, `files` and `requiredBy`. The
   `files` list is the cheapest way to check what a package actually installs without
   reading its recipe. `GET /api/v1/packages/{arch}/{name}` is the same route against the
-  default repository only.
+  default repository only. On a repository-scoped route the `{arch}` segment selects nothing
+  for an `any` package: `…/packages/any/devario-container-base` and
+  `…/packages/x86_64/devario-container-base` both return the same record, so a pre-flight
+  script can pass either (verified 2026-12-04).
 
 Three naming traps, all verified against the live API on 2026-12-02:
 
@@ -220,7 +223,11 @@ ignored when the dependency omits it. Each archive in the approved set was then 
 and compared to its database `%SHA256SUM%` (114 of 114 matched), so these are published
 numbers rather than estimates. The build's own recorded inventory remains the authority:
 only a live transaction can surface the silently skipped packages of *Constraints verified
-by a reference build* item 7.
+by a reference build* item 7. The published approved set is `devario-container-base` `1-2`
+(`devario-core/x86_64`, built 2026-12-04T08:48:58Z,
+`sha256:3dd38e4a6656f2b87593fd3f15f4000f7078fad763bf4708fee007e59a516a29`), whose `.db`
+record and the repository API at `https://repo.seafoam-labs.org/api/v1/packages` agree on
+all 38 `depends` entries and their order.
 
 | Set | Packages | Download | Installed |
 | --- | --- | --- | --- |
@@ -229,8 +236,8 @@ by a reference build* item 7.
 | `devario-devel` meta alone | 133 | 400 MiB | 1342 MiB |
 | `podman` alone | 124 | 258 MiB | 826 MiB |
 | Shelly floor: `shelly-cli` + `devario-filesystem` + `devario-keyring` | 88 | 156 MiB | 532 MiB |
-| published `devario-container-base` 1-1 | 102 | 179 MiB | 618 MiB |
-| **approved container base set** (`devario-container-base` 1-2) | 114 | 184 MiB | 633 MiB |
+| previous `devario-container-base` 1-1 | 102 | 179 MiB | 618 MiB |
+| **approved container base set** (published `devario-container-base` 1-2) | 114 | 184 MiB | 633 MiB |
 | approved set + build essentials | 120 | 313 MiB | 1054 MiB |
 | approved set + dev tools, hand-written list | 140 | 406 MiB | 1300 MiB |
 | approved set + `devario-devel` | 152 | 440 MiB | 1472 MiB |
@@ -565,21 +572,25 @@ signed repositories. Everything below was observed in that setup.
 8. Repository binaries carry an x86-64-v3 baseline, and this repository is not what sets
    it. `scripts/build-packages-core.py:180` passes `-march=x86-64-v3`, and so do the workers
    that build the published archives: measured 2026-12-04 with `scripts/verify-root-isa.py`
-   over the assembled `devario-container-base` 1-1 closure (102 packages, 1067 ELF files),
-   68.3% of the files declare a needed level, the highest declared anywhere is x86-64-v3,
-   and nothing declares anything above it. Spot checks across the other repositories agree:
+   over the assembled published `devario-container-base` 1-2 closure (114 packages
+   extracted into one root, 1092 ELF files), 68.1% of the files declare a needed level, the
+   highest declared anywhere is x86-64-v3, and nothing declares anything above it. The
+   earlier 1-1 closure gave the same verdict (102 packages, 1067 files, 68.3% declared).
+   Spot checks across the other repositories agree:
    `python`, `nodejs`, `gcc`, `podman`, `buildah`, `skopeo`, `crun`, `runc`, `conmon` and
    `iptables` all declare v3, and so do the eight CI conveniences in the approved set.
-   `glibc`, `coreutils`, `openssl`, `libgcrypt`, `leancrypto`, `nodejs` and `xxhash` also
+   `glibc`, `coreutils`, `openssl`, `libgcrypt`, `leancrypto` and the new `xxhash` also
    contain x86-64-v4 (AVX-512) instructions, visible only in the `x86 ISA used` property, so
-   they are runtime-dispatched paths that a v3 CPU never executes.
+   they are runtime-dispatched paths that a v3 CPU never executes; the gate lists them
+   (`usr/bin/cksum`, `usr/bin/wc`, `usr/lib/libc.so.6`, `usr/lib/libmvec.so.1`,
+   `usr/lib/xxhsum`, …) without failing on them.
 
    Three consequences. Images advertise x86-64-v3 and state it in their documentation. A v2
    or v1 image cannot be produced here at all: the floor belongs to the repositories, so a
    second baseline needs a v2 build profile upstream, not a variant tag downstream. And the
    absence of the needed property is not proof of compatibility — binutils and GCC emit it,
-   Zig, Rust and Go objects generally do not, which is why 31.7% of the scanned files
-   (including `shelly-cli`, `ripgrep`, `libunwind`, `oniguruma` and `popt`) are unproven
+   Zig, Rust and Go objects generally do not, which is why 31.9% of the scanned files
+   (including `shelly-cli`, `ripgrep`, `libunwind`, `libonig` and `libpopt`) are unproven
    rather than clean. `scripts/verify-root-isa.py` therefore reports its coverage alongside
    its verdict; `packages/calamares/verify-isa.py` applies the same rule to one recipe's
    payload at build time. Externally built packages default to `-march=x86-64`
@@ -623,8 +634,8 @@ root, so a VM-style runner rather than a plain container runner.
    `base` provides/replaces, `DisableSandboxNetwork` set, `DownloadUser` absent, state
    directories and entrypoint installed, config and shared state in lockstep with
    `devario-base`). Exact version pins stay in the image inventory, not in `depends`.
-   `devario-container-base` 1-1 is published in `devario-core`; the item 7 additions land as
-   `1-2`, which still needs a build and publication before the first image.
+   `devario-container-base` `1-2` is published in `devario-core` and carries this recipe's
+   `depends` order, `/etc/shelly.conf` and entrypoint byte for byte.
 3. Reconcile the published Shelly CLI with its recipe provenance: the `devario-core`
    artifact comes from Shelly-ALPM's `packaging/devario/PKGBUILD`, while the upstream
    recipe tree only carries pacman-profile builds (see *Where recipe provenance is
@@ -642,8 +653,8 @@ root, so a VM-style runner rather than a plain container runner.
    not an image variant.
 7. Done: the approved container base set is the `devario-container-base` `depends` list of
    2026-12-04 — the original 30 names plus `jq`, `ripgrep`, `less`, `rsync`, `unzip`, `zip`,
-   `time` and `strace` — at 114 packages / 184 MiB download / 633 MiB installed. The
-   remaining work is administrative: publish `1-2`. The list was written against the
+   `time` and `strace` — at 114 packages / 184 MiB download / 633 MiB installed, and `1-2`
+   is published so an image build can request it directly. The list was written against the
    repository as it is (no `base`, `base-devel` or `cronie`; `devario-devel` as the
    development meta; container tooling in `devario-development`; file-less bundles such as
    `gcc-libs` and `devario-filesystem`), and a second image variant stays deferred with the
@@ -660,7 +671,12 @@ root, so a VM-style runner rather than a plain container runner.
    standing between a packaging regression here and a base image without a package manager
    configuration. That check also has no guard for the `packages/` copy: `PKGBUILD`,
    `shelly.conf` and `devario-container-entrypoint` are kept identical to
-   `devario-core/devario-container-base/` by hand.
+   `devario-core/devario-container-base/` by hand. The manual form of both ran once against
+   the published `1-2` on 2026-12-04 and passed: its `.db` record, its API detail and its
+   `.PKGINFO` agree on all 38 `depends` entries in recipe order, the detached
+   `devario-container-base-1-2-any.pkg.tar.zst.sig` verifies with `gpgv` against
+   `packages/devario-keyring/devario.gpg`, and the packaged `/etc/shelly.conf` and
+   `/usr/bin/devario-container-entrypoint` are byte-identical to `packages/`.
 
 ## References
 
