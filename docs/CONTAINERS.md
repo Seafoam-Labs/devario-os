@@ -4,8 +4,11 @@ Status: design proposal with an agreed package set and an agreed ISA baseline (i
 7 of *Work required before the first image*). The `devario-container-base` recipe (work item
 2) is implemented in the upstream recipe tree and under `packages/`, and `1-2` — the approved
 set, including the eight CI conveniences — is published in `devario-core` and verified against
-the repository signing key. No container pipeline is implemented in this repository, and the
-constraints below come from a non-authoritative reference build.
+the repository signing key. The publication gate for that artifact (work item 9) runs from
+`scripts/validate.sh` and from `scripts/stage-installer-packages.sh`, which also stages the
+meta package into the local core repository so an ISO build carries it. No container pipeline
+is implemented in this repository, and the constraints below come from a non-authoritative
+reference build.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -393,16 +396,22 @@ also requires the recipe to declare only the metadata a data-only meta package m
 refuses `shelly` and `devario-base` in `depends`, and checks the committed `.SRCINFO`
 against `shelly build --makesrcinfo PKGBUILD`. `devario-core/devario-container-base/README.md`
 puts the same summary beside the recipe.
-The removal has a reason: the packaged copy sets `DownloadUser = shelly-downloader`, while
-nothing in this dependency set creates that user and the recipe's own sysusers entry creates
-`alpm` instead. An ephemeral root therefore downloads as root, which is what the reference
-build did with a working `shelly sync`. Which package owns `shelly-downloader` stays a
-question for an installed system, not for a root that is thrown away.
+The removal has a reason: the packaged copy sets `DownloadUser = shelly-downloader`, and
+nothing in this dependency set creates that user. RLPM only enters its download sandbox when
+`DownloadUser` names one (`DownloadSandbox.applicable` in
+`Shelly.Rlpm/src/structs/DownloadSandbox.zig`), so an ephemeral root downloads as root,
+which is what the reference build did with a working `shelly sync`. Which package owns
+`shelly-downloader` stays a question for an installed system, not for a root that is
+thrown away.
 
-The duplicated state directories, the `alpm` sysusers entry and the gpg-agent socket links
-are inert inside an OCI container, which has no systemd. They are there for the nspawn
-bootstrap root, which `systemd-nspawn` does boot and which then needs the same
-`/etc/shelly.d/gnupg` socket activation as an installed system.
+The duplicated state directories and gpg-agent socket links are inert inside an OCI
+container, which has no systemd. They are there for the nspawn bootstrap root, which
+`systemd-nspawn` does boot and which then needs the same `/etc/shelly.d/gnupg` socket
+activation as an installed system. The `alpm` sysusers entry is different: it comes from
+Arch's pacman packaging (`u alpm - "Arch Linux Package Management" -` beside
+`DownloadUser = alpm` in `pacman.conf`) and nothing in the RLPM path resolves that user. It
+is carried only because `devario-base` ships it and the two recipes are kept in lockstep,
+which is why the publication gate does not require it.
 
 The container copy also has to set `DisableSandboxNetwork` in `[options]`. RLPM runs
 hooks and scriptlets in a worker that unshares a network namespace unless this option is
@@ -665,20 +674,27 @@ root, so a VM-style runner rather than a plain container runner.
    API. The signed `.db` is the trust root and is enough to resolve and record an inventory
    without invoking Shelly; the API is the cheaper pre-flight check and the easier way for
    a human to verify what a build pulled.
-9. Gate the published `devario-container-base` artifact the way `scripts/validate.sh` gates
-   `devario-base` — `etc/shelly.conf`, `usr/lib/sysusers.d/alpm.conf`, the state directories
-   and the `backup` line, plus `usr/bin/devario-container-entrypoint`. The upstream test
-   stages `package()` in a scratch directory and never inspects the archive that reaches the
-   repository the image build resolves against, so a publication-side check is the only thing
-   standing between a packaging regression here and a base image without a package manager
-   configuration. That check also has no guard for the `packages/` copy: `PKGBUILD`,
-   `shelly.conf` and `devario-container-entrypoint` are kept identical to
-   `devario-core/devario-container-base/` by hand. The manual form of both ran once against
-   the published `1-2` on 2026-12-04 and passed: its `.db` record, its API detail and its
-   `.PKGINFO` agree on all 38 `depends` entries in recipe order, the detached
-   `devario-container-base-1-2-any.pkg.tar.zst.sig` verifies with `gpgv` against
-   `packages/devario-keyring/devario.gpg`, and the packaged `/etc/shelly.conf` and
-   `/usr/bin/devario-container-entrypoint` are byte-identical to `packages/`.
+9. Done: `scripts/verify-container-base-package.sh` gates the published artifact the way the
+   `devario-base` block in `scripts/validate.sh` gates that package; `scripts/validate.sh`
+   runs it over every `repo/core/devario-container-base-[0-9]*.pkg.tar.zst` it finds, and
+   `scripts/stage-installer-packages.sh` runs it on the freshly built archive before staging
+   it into the local core repository, so an ISO build gates the artifact even when no
+   repository snapshot was present during validation. It checks
+   the payload (`etc/shelly.conf`, the state directories, the six `sockets.target.wants`
+   links and their targets, and an executable `usr/bin/devario-container-entrypoint`), the
+   metadata (`arch = any`, `backup = etc/shelly.conf`, no `provides`/`conflicts`/`replaces`,
+   no `base`, `devario-base` or `filesystem` dependency, and all 38 `depends` entries in
+   recipe order), and the two container overrides (`DisableSandboxNetwork` set, `DownloadUser`
+   absent). It also compares the packaged config and entrypoint byte for byte with
+   `packages/`. That copy is still kept in step with `devario-core/devario-container-base/`
+   by hand, and neither tree guards that step. `tests/test-container-base-package.py` builds
+   archives from the recipe and proves each rejection, including that a missing
+   `usr/lib/sysusers.d/alpm.conf` still passes: that entry is Arch's pacman convention and
+   RLPM resolves its download sandbox user from `DownloadUser` instead. The published `1-2`
+   archive passes the gate unchanged (verified 2026-12-04).
+   The upstream test still stops at the staging directory, so this gate and the repository
+   signature check are what stand between a packaging regression and a base image without a
+   package manager configuration.
 
 ## References
 

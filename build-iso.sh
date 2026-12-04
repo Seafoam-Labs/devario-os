@@ -83,7 +83,7 @@ done
 os_dir="$(realpath -e -- "$os_dir")"
 for helper in build-iso.sh build-packages-core.py stage-iso-repositories.py stage-installer-packages.sh \
   validate.sh with-validation-env.sh prepare-validation-env.py audit-iso-repositories.py \
-  audit-iso-package-paths.py lib/repository.sh; do
+  audit-iso-package-paths.py lib/repository.sh verify-container-base-package.sh; do
   [[ -r "$os_dir/scripts/$helper" ]] || die "Missing devario-os helper: scripts/$helper"
 done
 keyring_dir="$os_dir/packages/devario-keyring"

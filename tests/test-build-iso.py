@@ -112,7 +112,8 @@ class BuildISOTests(unittest.TestCase):
                      "mount", "umount", "chroot", "readelf", "systemd-nspawn"):
             (self.bin / name).symlink_to("/usr/bin/true")
         for name in ("prepare-validation-env.py", "stage-iso-repositories.py", "build-packages-core.py",
-                     "audit-iso-repositories.py", "audit-iso-package-paths.py"):
+                     "audit-iso-repositories.py", "audit-iso-package-paths.py",
+                     "verify-container-base-package.sh"):
             (self.scripts / name).touch()
         for name in ("build-iso.sh", "stage-installer-packages.sh", "validate.sh"):
             (self.bin / name).symlink_to(mock)

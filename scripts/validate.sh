@@ -179,6 +179,11 @@ required_files=(
   "$project_dir/packages/devario-base/devario-report.sh"
   "$project_dir/packages/devario-base/devario-report.desktop"
   "$project_dir/tests/test-devario-report.py"
+  "$project_dir/packages/devario-container-base/PKGBUILD"
+  "$project_dir/packages/devario-container-base/shelly.conf"
+  "$project_dir/packages/devario-container-base/devario-container-entrypoint"
+  "$script_dir/verify-container-base-package.sh"
+  "$project_dir/tests/test-container-base-package.py"
   "$project_dir/packages/devario-boot/PKGBUILD"
   "$project_dir/packages/devario-boot/initramfs-update"
   "$project_dir/packages/devario-boot/boot-update"
@@ -333,6 +338,9 @@ if ! python3 "$project_dir/tests/test-root-isa.py"; then
 fi
 if ! python3 "$project_dir/tests/test-image-isa.py"; then
   fail 'Assembled-image ISA gate wrapper tests failed'
+fi
+if ! python3 "$project_dir/tests/test-container-base-package.py"; then
+  fail 'Container base publication gate tests failed'
 fi
 if [[ -e "$profile_dir/airootfs/etc/calamares/branding/devario" ]]; then
   fail "Calamares branding must have a single source under /usr/share"
@@ -542,6 +550,7 @@ declare -A expected_pkgnames=(
   [devario-base]=devario-base
   [devario-boot]=devario-boot
   [devario-keyring]=devario-keyring
+  [devario-container-base]=devario-container-base
 )
 
 for package_dir_name in "${!expected_pkgnames[@]}"; do
@@ -1708,6 +1717,12 @@ if command -v bsdtar >/dev/null 2>&1; then
     fi
     if grep -Eq '^depend = (devario-alpm-runtime|libalpm(\.so)?)([<>=]|$)' <<< "$base_pkginfo"; then
       fail "$(basename -- "$artifact") still requires the retired ALPM runtime"
+    fi
+  done
+
+  for artifact in "$project_dir"/repo/core/devario-container-base-[0-9]*.pkg.tar.zst; do
+    if ! bash "$script_dir/verify-container-base-package.sh" "$artifact"; then
+      fail "$(basename -- "$artifact") does not match the container base recipe the image build resolves against"
     fi
   done
 

@@ -26,6 +26,9 @@ done
 for name in "${expected[@]}"; do
   [[ -n "${artifacts[$name]:-}" ]] || { echo "Missing local package: $name" >&2; exit 1; }
 done
+# The container set reaches devario-core through this repository, so check its
+# payload here while the fresh build still has the archive at hand.
+bash "$script_dir/verify-container-base-package.sh" "${artifacts[devario-container-base]}"
 
 echo 'Verifying the existing repository and downloaded package signatures...'
 devario_verify_repository "$repo_dir" devario-core "$keyring_dir" development local-installer
