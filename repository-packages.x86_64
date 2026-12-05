@@ -5,6 +5,14 @@
 # self-contained package source without embedding repository archives in the ISO.
 # Build-only dependencies are intentionally excluded. Regenerate this closure
 # whenever repository snapshots or package dependencies change.
+#
+# Entries are bare package names, never name-version pairs, as in
+# iso/packages.x86_64: the image transaction resolves each version, including
+# the pkgrel, from the hosted repository databases. A recipe rebuilt with a
+# bumped pkgrel therefore needs no edit here; only added, removed or renamed
+# packages do. Appending a version would break the whole-line name matching in
+# scripts/validate.sh and the origin and shadow checks in scripts/build-iso.sh.
+#
 # scripts/audit-iso-repositories.py reports current resolution gaps; this list
 # alone is not proof of dependency closure.
 
