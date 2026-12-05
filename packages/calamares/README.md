@@ -73,8 +73,9 @@ keep their normal behavior. The target update wrapper publishes this result
 before unmounting, only after successful helper completion and DNS restoration.
 
 When changing `PearlStyle.cpp`, `PearlStyle.h`, or any patch, update the
-PKGBUILD checksums and package release. `makepkg --verifysource` and
-`makepkg --nobuild --nodeps` verify the source inputs and clean patch application.
+PKGBUILD checksums and package release. `scripts/build-packages.sh packages/calamares`
+runs the recipe through the package lane (`shelly build --reviewed --check`), which
+verifies the sources and exercises patch application.
 On a Calamares update, verify the branding lookup, ViewManager lifecycle and QML
 APIs against the new source before refreshing patches. Re-render and compare both
 palettes against the chosen Pearl release whenever the reference changes.

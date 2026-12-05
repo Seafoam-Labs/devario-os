@@ -41,13 +41,13 @@ flowchart LR
 ## Package-management boundary
 
 The live system, installed system, package build, and ISO population paths use
-Shelly. The image does not include the `pacman` or `pacman-key` executables.
-`makepkg` remains the archive builder and `repo-add` remains the repository
-metadata writer because Shelly consumes those formats rather than replacing
-them.
+Shelly. Package archives are built with Shelly's native `shelly build`, and
+repository metadata is written by `shelly repo-db`; Devario ships no other
+package manager or repository writer, and no build path invokes one.
 
 The build validates this boundary, checks requested versus installed package
-inventories, and rejects dormant process calls to Pacman-family executables.
+inventories, and rejects dormant process calls to foreign package-manager
+executables.
 Repository preflight checks package and provider names and repository priority.
 It does not compare package versions or load a package-manager library. Shelly
 validates version constraints, provider compatibility and conflicts when it

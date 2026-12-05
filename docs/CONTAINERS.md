@@ -3,10 +3,13 @@
 Status: packaging is settled and published. `devario-container-base` `1-3` is live in
 `devario-core`, verified against the repository signing key and gated by
 `scripts/verify-container-base-package.sh` (from `scripts/validate.sh` and
-`scripts/stage-installer-packages.sh`). Work items 1–3 and 6–9 below are done or reduced
-to constraints. What remains: item 4, the producer for the bootstrap archive and OCI
-image, and item 5, the registry/signing decision. No container pipeline is implemented in
-this repository yet; the constraints below come from a non-authoritative reference build.
+`scripts/stage-installer-packages.sh`). Work items 1–4 and 6–9 below are done. The
+producer is `scripts/build-container-base.py`, gated by
+`tests/test-container-producer.py` from `scripts/validate.sh`; it writes one output
+directory with the signed-archive inputs and the OCI image tarball. The first published
+archive still needs a privileged assembly run and the maintainer's signature. What
+remains is item 5, the registry/cosign/tag decision; the archive signing key and hosting
+are settled under item 4.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -45,7 +48,8 @@ What Devario takes from them:
 
 - Arch's tag scheme (`base-<date>.<job>`, with `base` and `latest` tracking the newest
   build), cosign keyless signing from the CI OIDC identity, OCI labels, and the
-  `ldconfig` + `os-release` injection in the image stage.
+  `ldconfig` + `os-release` injection — run before archiving, so the archive and the
+  image share one tree.
 - Arch needs `fakechroot`/`fakeroot`/`--noscriptlet` and hook masking because pacman has
   no clean alternate-root mode. Shelly's `RootDir` plus `HookDirMode = Replace` provides
   the same isolation natively, so this design needs none of those wrappers.
@@ -68,15 +72,16 @@ What Devario takes from them:
 | Same primitive, second caller | `scripts/build-packages-core.py` (`config_text()`, `provision()`) | Proves the primitive also builds a headless, non-bootable Devario root |
 | Shelly bootstrap extraction | `scripts/build-iso.sh` (`bsdtar -xf … usr/bin/shelly usr/bin/shelly-key`) | Builder needs only the Shelly CLI, not a host package-manager integration |
 | Keyring bootstrap recipe | `scripts/build-iso.sh` (`shelly-key --init`, `--populate-from … --populate devario`) | Per-build keyring outside the target root |
-| Runtime configuration template | `iso/shelly.runtime.conf` | Becomes `/etc/shelly.conf` in the image with `@DEVARIO_CORE_*@` substituted |
-| Signed rootfs archive contract (consumer only) | `scripts/build-packages-nspawn.sh`; `scripts/build-iso-controlled-nspawn.sh` delegates to it | Expects `devario-bootstrap-x86_64.tar.zst` signed at `<url>.sig`, verifies with `gpgv` against `packages/devario-keyring/devario.gpg`, and extracts with `bsdtar --numeric-owner --strip-components=1`, so the tarball must have exactly one top-level directory. The root must identify as `ID=devario` (`devario-filesystem` supplies it). The consumer then overwrites `/etc/shelly.conf` with `packages/devario-base/shelly.conf`, reinstalls the keyring files, recreates the Shelly state directories, extracts the current `shelly-cli` over the root, and installs `base-devel git sudo python` itself. No producer exists in this repository |
+| Runtime configuration template | `iso/shelly.runtime.conf`, `packages/devario-container-base/shelly.conf` | The ISO template is substituted for the live image; the container producer derives its build config from the packaged container copy through `isolated_config()` |
+| Signed rootfs archive contract | `scripts/build-packages-nspawn.sh`; `scripts/build-iso-controlled-nspawn.sh` delegates to it | Expects `devario-bootstrap-x86_64.tar.zst` signed at `<url>.sig`, verifies with `gpgv` against `packages/devario-keyring/devario.gpg`, and extracts with `bsdtar --numeric-owner --strip-components=1`, so the tarball must have exactly one top-level directory. The root must identify as `ID=devario` (`devario-filesystem` supplies it). The consumer keeps the archive's container `/etc/shelly.conf` (the installed-system copy, which sets `DownloadUser = shelly-downloader`, is only a fallback for archives that ship none), reinstalls the keyring files, recreates the Shelly state directories, extracts the current `shelly-cli` over the root, and installs `devario-devel git sudo python` itself |
+| Container producer | `scripts/build-container-base.py`, `tests/test-container-producer.py` | Fetches and verifies the eight repository databases, pins the closure, runs the target-root transaction, emits the archive, OCI image and attestation bundle; unprivileged preflight and sign-only modes are tested without network or root |
 | Package repository API | [OpenAPI schema][repo-openapi] | Read-only index over the same published repositories (next section) |
 | Published-root ISA gate | `scripts/verify-root-isa.py`, `tests/test-root-isa.py` | Scans every ELF file in a directory or archive, gates on the `x86 ISA needed` GNU property, and states how much of the root the notes cannot prove |
 | Assembled-image ISA gate | `scripts/verify-image-isa.sh`, `tests/test-image-isa.py` | Called by `scripts/build-iso.sh`; gates the assembled root at v3, writes `IMAGE-ISA.json`, deletes the ISO if the root exceeds the baseline |
 | Container-base publication gate | `scripts/verify-container-base-package.sh`, `tests/test-container-base-package.py` | Gates the `devario-container-base` archive: payload, metadata, dependency order, container overrides, byte-equality with `packages/` |
 
-The rootfs archive stage below closes the producer gap, so one build feeds both the
-container registry and the controlled builders. `DEVARIO_BOOTSTRAP_URL` must be an
+The producer below closes the gap, so one build feeds both the container registry and
+the controlled builders. `DEVARIO_BOOTSTRAP_URL` must be an
 immutable HTTPS URL, never a `/latest` path.
 
 ## The repository API
@@ -128,24 +133,154 @@ rather than shellystrap.
    directory via the assembler primitive (`isolated_config()` + `mounted_root()`).
    Verify the repository database signature with `gpgv --keyring
    packages/devario-keyring/devario.gpg` before any transaction, then assert the installed
-   inventory twice: `inventory()` from the assembler, and `shelly -Q` against the target
-   root's `DBPath`. Gate the root with `scripts/verify-root-isa.py --max-level 3 --json
-   <inventory-directory>/isa.json` and keep the report beside the image digest.
-2. **Archive stage.** `tar --numeric-owner --xattrs --acls --sort=name
-   --mtime=@$SOURCE_DATE_EPOCH --clamp-mtime` piped to `zstd --long -19`, plus `sha256sum`
-   and a detached GPG signature. This is the artifact the nspawn bootstrap contract
-   consumes.
-3. **Image stage.** `FROM scratch`, `COPY` the unpacked rootfs, then
-   `RUN ldconfig && update-ca-trust`, `os-release` version injection, `ENV LANG=C.UTF-8`,
+   inventory twice: `inventory()` from the assembler, and the target root's
+   `var/lib/shelly/local/*/desc` records. Gate the root with `scripts/verify-root-isa.py
+   --max-level 3 --json <output-directory>/isa.json` and keep the report beside the image
+   digest.
+2. **Archive stage.** Pin the local database's per-package `%INSTALLDATE%` to the
+   build epoch, run an idempotent `ldconfig` + `update-ca-trust` pass inside the root and
+   inject the `os-release` `VERSION_ID`, then `tar --numeric-owner --xattrs
+   --acls --sort=name --pax-option=delete=atime,delete=ctime
+   --mtime=@$SOURCE_DATE_EPOCH` piped to `zstd --long -19`, plus `sha256sum`
+   and a detached GPG signature by the production repository key on the maintainer's
+   signing machine. This is the artifact the nspawn bootstrap contract consumes.
+3. **Image stage.** `FROM scratch`, `COPY` the archived rootfs — no `RUN`: the
+   finalizers and the version injection happened before archiving, so both artifacts
+   derive from one tree — then `ENV LANG=C.UTF-8`,
    `ENTRYPOINT ["/usr/bin/devario-container-entrypoint"]`, `CMD ["/usr/bin/bash"]`,
    and the standard `org.opencontainers.image.*` labels (title, version, revision,
    created, source, licenses).
 4. **Signing and attestation.** Keyless cosign from the CI OIDC identity for the image,
-   detached GPG for the archive, and an inventory JSON beside the image digest following
-   the shape produced by `scripts/verify-image-boundary.sh --write-inventory`.
+   detached GPG for the archive (production key, maintainer's signing machine; assembly
+   emits unsigned artifacts), and an inventory JSON beside the image digest following the
+   shape produced by `scripts/verify-image-boundary.sh --write-inventory`.
 5. **Publication.** One registry to start (GitHub Container Registry), tags encoding date
    and job id (`base-20261202.0.14`), with `base` and `latest` tracking the newest build.
    Docker Hub and quay.io can be added later without changing the build.
+
+## Producer, archive and image
+
+`scripts/build-container-base.py` is the producer. It runs the unprivileged preflight
+as the invoking user, elevates only the target-root transaction through `sudo -- env …
+unshare --mount --propagation private`, and then emits the archive and the image from
+the same pruned tree.
+
+```sh
+./scripts/build-container-base.py \
+  --work /var/tmp/devario-container.XXXXXX \
+  --output out/container \
+  --source-date-epoch "$SOURCE_DATE_EPOCH"
+```
+
+`--prepare-only` stops after the verified plan, which is useful on a machine without
+root. `--work` must be fresh and `--output` must be fresh or empty; a re-run is a new
+build. The output directory contains:
+
+- `devario-bootstrap-x86_64.tar.zst`, its optional `.sig` and its `.sha256`;
+- `build-inputs.json` — the pinned closure, archive settings and repository snapshot;
+- `dependency-audit.json` — the preflight name-coverage and exact-dependency record;
+- `repository-snapshot.json` — per-repository URL, database sha256, etag/last-modified
+  and package count;
+- `CONTAINER-INVENTORY.json` — the canonical `{name, version, architecture,
+  packageBase, licenses, packager}` records from the target root's local database;
+- `isa.json` from `scripts/verify-root-isa.py` and `root-digest.txt` from
+  `scripts/tree-closure-digest.py`;
+- `devario-<version>.oci.tar`, its `.sha256` and `image-labels.json`.
+
+**Preflight and pinning.** The producer fetches each of the eight `.db` and `.db.sig`
+files named by `repositories/defaults.json`, verifies every database with `gpgv` against
+`packages/devario-keyring/devario.gpg`, and runs the name-coverage resolver from
+`scripts/audit-iso-repositories.py` over the `devario-container-base` `depends` list. An
+unresolved name fails before any transaction. The selected `name=version` pairs are
+requested together with the bare recipe dependencies in recipe order, and the installed
+inventory must equal the selection name-for-name and version-for-version. After
+`shelly sync`, the producer compares each verified `.db` byte-for-byte with the target
+root's `var/lib/shelly/sync/<repo>.db`; a repository that moved during the build fails
+instead of silently invalidating the pin.
+
+**Root stage.** The transaction uses the packaged container `shelly.conf` through the
+assembler's `isolated_config()` and `mounted_root()`, a per-build GnuPG home outside the
+root, and `devario-devel` is not added to the image set (the nspawn consumers request it
+at container-setup time). The producer overlays the `devario-container-base` payload —
+`/etc/shelly.conf`, `/usr/bin/devario-container-entrypoint`, the state directories and
+the gpg-agent socket links — without installing the metapackage itself. The overlay is
+staged the way the ISO profile stages its `airootfs`; the local database remains the
+authority for every package the image ships. It rejects an
+`shelly-key` build without `/usr/share/shelly/keyrings`, and it asserts that no
+`private-keys-v1.d`, `openpgp-revocs.d`, `secring.gpg` or `S.*` state reached the root
+while keeping the public bundle under `/usr/share/shelly/keyrings`.
+
+**Finalizers and archive.** Before archiving, the producer runs an idempotent
+`ldconfig` and `update-ca-trust` pass inside the root and injects `VERSION_ID` into
+`/etc/os-release`. It then prunes build state from the root, keeping the empty skeleton
+directories (`/tmp` stays mode 1777, `/root` mode 0700): `var/cache/shelly/pkg`,
+`var/lib/shelly/sync`, `dev`, `proc`, `sys`, `run`, `tmp`, `var/tmp`, `root`,
+`var/log`, `etc/shelly.d/gnupg`, `etc/resolv.conf`, `etc/machine-id` and
+`var/cache/ldconfig/aux-cache`. Each surviving `%INSTALLDATE%` in the local database is
+pinned to the build epoch first, because RLPM records the transaction wall-clock time
+per package. The retained `/var/lib/shelly/local` local database is
+the inventory authority. GNU tar runs with `--numeric-owner --xattrs --acls
+--sort=name --pax-option=delete=atime,delete=ctime --mtime=@$SOURCE_DATE_EPOCH`,
+piped to single-threaded `zstd --long -19`; the listing is checked to
+prove every member shares the single `./` top-level directory the consumer's
+`--strip-components=1` requires.
+
+**Image stage.** The image is a `buildah from scratch` plus `copy` of the pruned tree
+with `--timestamp`, then `commit --source-date-epoch --rewrite-timestamp
+--omit-history`. No `RUN` is needed: the finalizers and version injection are already in
+the tree. The config carries `ENV LANG=C.UTF-8`, `ENTRYPOINT
+["/usr/bin/devario-container-entrypoint"]`, `CMD ["/usr/bin/bash"]` and the
+`org.opencontainers.image.*` labels. The OCI tarball is written with zstd layers and a
+`.sha256` beside it.
+
+**Signing and hosting.** Assembly leaves the archive unsigned. The maintainer signs an
+already assembled output on the machine that holds the production key:
+
+```sh
+./scripts/build-container-base.py \
+  --output out/container \
+  --sign --signing-home "$DEVARIO_GNUPGHOME" --signing-key "$DEVARIO_SIGNING_KEY"
+```
+
+Signing reuses `devario_validate_keyring_bundle()`,
+`devario_require_active_secret_signer()` and `devario_gpgv_active_signature()`; it
+refuses an existing `.sig`, a signing home that is not mode 0700 or is owned by another
+user, and a checksum that does not match the archive. The signed archive, `.sig` and
+`.sha256` are published as assets of a dated GitHub release
+`bootstrap-<YYYYMMDD>.<n>`; the consumer URL is
+`https://github.com/Seafoam-Labs/devario-os/releases/download/<tag>/devario-bootstrap-x86_64.tar.zst`.
+
+**Verification status.** The unprivileged preflight and every contract test were run on
+2026-12-05 against the live mirrors; the preflight verified all eight databases and
+resolved 113 names, the privileged transaction ran twice, and `podman run` proved the
+entrypoint, TLS and in-container `shelly sync`/`install`. That run exposed two
+reproducibility defects, both fixed: `--clamp-mtime` preserved transaction mtimes older
+than the epoch, and the local database's `%INSTALLDATE%` recorded the build time. It
+also exposed a repository defect — `audit 4.2.2-1` requires `libkrb5.so=3-64`, which the
+published `krb5 1.22.3-1` does not provide — so the preflight now fails on an exact
+`=` dependency that no selected package provides. Shelly otherwise drops such packages
+silently and reports a successful transaction, which the inventory assertion catches
+only after a full build. The consumer lane was then exercised end to end: the signed
+archive bootstrapped a systemd-nspawn builder and built
+`devario-container-base 1-3` with the native `shelly build`, and the lane
+wrote and verified its repository database with `shelly repo-db`. That run also
+exposed and fixed three consumer defects: the archive's container
+`/etc/shelly.conf` is no longer replaced by the installed-system copy (which
+sets an absent `DownloadUser`), `devario-container-base` is in the lane's
+canonical package order, and `packages/<name>` arguments are accepted. The
+full-size reproducible pair and the first published signature remain the
+acceptance gate for the first release. After the repository metadata was fixed, the
+pair ran at `SOURCE_DATE_EPOCH=1796486400` and both artifacts were byte-identical:
+the archive hashes to
+`25cf5237cdee1fed918f55b24e7a4a2926f75217352ba0f84aa647a5e73b6eae` and the OCI tarball
+to `39b7567d1c45f11ef72a7842d374d3687257a43068878d40219f0b66bca9a648`. Build A carries
+a production signature (`BB62CD27…`, verified with
+`gpgv --keyring packages/devario-keyring/devario.gpg`). Attestation files outside the
+two artifacts can differ by the mirror's HTTP `Last-Modified` values and the work-tree
+path; neither is part of the reproducibility claim. The release-lane run of the
+corresponding-source path is the remaining unrun check; that path only executes in
+the controlled nspawn pipeline, which requires immutable HTTPS bootstrap and
+repository-snapshot URLs, a fresh builder root and a full package-set build.
 
 ## Package set and variants
 
@@ -350,8 +485,9 @@ input:
 - Pin `name=epoch:version-pkgrel` for every package in the requested set (the recipe's
   `depends` stays unpinned) and store the resolved inventory (name, version, filename,
   SHA256) next to the image digest.
-- Record the database `etag`/`last-modified` in the OCI `version`/`revision` labels and
-  in the inventory document.
+- Record the database `etag`/`last-modified` in `repository-snapshot.json`; the OCI
+  `revision` label carries the pinned closure digest and the `version` label the dated
+  build stamp.
 - Fail the build when a requested name does not resolve: a Shelly transaction logs
   unresolved dependencies and continues (documented at `scripts/build-iso.sh`).
 
@@ -375,8 +511,10 @@ all succeeded against the live signed repositories. Everything below was observe
    it.
 3. **Extraction without transactions produces a broken image.** The CA bundle behind
    `/etc/ssl/certs/ca-certificates.crt` is generated content; without it every TLS
-   operation fails with `SslError`. `ldconfig` and `update-ca-trust` fix it, which is why
-   the image stage keeps both steps even when hooks already ran.
+   operation fails with `SslError`. `ldconfig` and `update-ca-trust` fix it. The
+   producer runs both as an idempotent pass before archiving — not trusting hook
+   ordering alone — so the archive and the image carry their output and the image
+   stage is a pure `COPY`.
 4. **An extracted root has no usable package database.** `runHook` resolves each hook's
    `Depends =` entries against the local database and `AssumeInstalled` does not satisfy
    them (`Shelly.Rlpm/src/structs/TransactionActions.zig`); the next install failed with
@@ -415,19 +553,37 @@ all succeeded against the live signed repositories. Everything below was observe
 
 ## Reproducibility
 
-Fix `TZ=UTC`, export `SOURCE_DATE_EPOCH`, use the deterministic tar options above, and
-build with `podman build --source-date-epoch --rewrite-timestamp`. Compare rebuilt
-archives with `diffoscope` and images with `diffoci`. Reproducibility requires a pinned
-package list; the revision label carries the pinned list digest, not the image ID (two
-builds of the same list with different `SOURCE_DATE_EPOCH` produced different image IDs
-in the reference experiment, as expected).
+Fix `TZ=UTC`, export `SOURCE_DATE_EPOCH` and use the deterministic settings above. GNU
+tar sorts names, stamps every entry — not only entries newer than the epoch, which is
+what `--clamp-mtime` does — with the epoch and deletes the PAX `atime`/`ctime` records;
+the local database's install dates are pinned to the same epoch; `zstd` runs
+single-threaded; buildah copies with `--timestamp` and commits with
+`--source-date-epoch --rewrite-timestamp --omit-history`. The image is pushed to an
+`oci:` layout directory and packed with the same GNU tar normalization, because the
+`oci-archive` transport stamps every entry with wall-clock mtimes even though the
+layout bytes are already reproducible. Rebuilding the same pinned closure with the
+same epoch therefore reproduces the archive and the OCI tarball. Byte
+comparison with `diffoscope` and `diffoci` is an unrun check because neither tool is
+installed here; the full-size pair is compared with `sha256sum` directly, which is
+sufficient for byte equality.
+Reproducibility requires a pinned package list; the revision label carries the pinned
+list digest, not the image ID (two builds of the same list with different
+`SOURCE_DATE_EPOCH` produced different image IDs in the reference experiment, as
+expected).
 
 ## CI placement
 
 The only workflow today is `.github/workflows/validate.yml`, which builds nothing that is
-published. A container build should be a separate, scheduled workflow (for example
-`container-images.yml`) that uploads the rootfs archive and its checksum and pushes
-signed images to a registry. It must not read or write the release inputs under
+published. The container build will run `scripts/build-container-base.py` in a separate,
+scheduled workflow (for example `container-images.yml`) that assembles the rootfs
+archive, its checksum and the OCI tarball and pushes signed images to a registry. The
+archive signature is produced on the maintainer's signing machine — the existing
+offline-controlled external GnuPG home
+(`DEVARIO_GNUPGHOME`/`DEVARIO_SIGNING_KEY`) that already signs packages; the workflow
+never holds that secret. The maintainer signs the assembled archive and uploads it as
+assets of a dated GitHub release (`bootstrap-<YYYYMMDD>.<n>`), whose
+`releases/download/<tag>/…` URL satisfies the immutable credential-free contract.
+It must not read or write the release inputs under
 `release/`, and its runner needs privileges for mounts and device nodes in the target
 root — a VM-style runner, not a plain container runner.
 
@@ -446,12 +602,22 @@ Done (details in the sections above):
 3. Shelly recipe provenance — the devario-profile recipe stays in
    `Shelly-ALPM/packaging/devario/` as its single source (`.SRCINFO` regenerated at
    3.4.2-1); the packages tree's pacman-profile recipes are not interchangeable.
+4. Container producer — `scripts/build-container-base.py` performs the verified
+   preflight, target-root transaction, finalizer pass, pruning, deterministic archive,
+   ISA gate, root digest and pure-COPY OCI image; `tests/test-container-producer.py`
+   covers the unprivileged contract and `scripts/validate.sh` runs it. The coupled
+   consumer fix requests `devario-devel` instead of the unpublished `base-devel`
+   (`scripts/build-packages-nspawn.sh`, `scripts/build-packages.sh`, `README.md`).
+   Assembly is unsigned; the maintainer signs an existing output with the production key
+   and publishes the archive, `.sig` and `.sha256` as assets of `bootstrap-<YYYYMMDD>.<n>`.
 6. ISA baseline — images advertise x86-64-v3, the measured repository floor;
    `scripts/verify-root-isa.py` gates every assembled root with coverage stated. No
    v2/v1 lane exists or is planned.
 7. Approved set — the 38-name `depends` list (original 30 plus the eight CI
    conveniences), 114 packages / 184 MiB / 633 MiB, published as `1-3`. A second variant
-   stays deferred with the measured comparison in *Package set and variants*.
+   stays deferred with the measured comparison in *Package set and variants*. The
+   2026-12-05 producer preflight resolved 113 names against the rotated repositories;
+   the build's `CONTAINER-INVENTORY.json` is the authority for any given run.
 8. Resolution trust root — the signed `.db` files drive resolution; the API is
    pre-flight only. Builds record the resolved inventory and database
    `etag`/`last-modified`.
@@ -464,13 +630,9 @@ Done (details in the sections above):
 
 Remaining:
 
-4. **Write the producer** for `devario-bootstrap-x86_64.tar.zst` plus its signature
-   (`scripts/build-packages-nspawn.sh` already requires an immutable URL for it). Build
-   on the assembler primitive from item 1 and match the contract in *Building blocks
-   that already exist*: one top-level directory, a detached signature at `<url>.sig`,
-   and the same script emitting the OCI image so both lanes share one build.
-5. **Confirm registry, signing credentials and tag scheme**; the examples assume GitHub
-   Container Registry and `ghcr.io/seafoam-labs/devario`.
+5. **Confirm registry, cosign credentials and image tag scheme**; the examples assume
+   GitHub Container Registry and `ghcr.io/seafoam-labs/devario`. The archive signing
+   key and hosting are settled under item 4.
 
 ## References
 

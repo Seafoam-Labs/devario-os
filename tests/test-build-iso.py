@@ -107,7 +107,7 @@ class BuildISOTests(unittest.TestCase):
         for name in ("python3", "sudo", "shelly", "verify", "url", "sleep"):
             (self.bin / name).symlink_to(mock)
         # These are checked for presence but run only inside the real helpers.
-        for name in ("bsdtar", "repo-add", "gpg", "gpgv", "git", "patch", "xorriso",
+        for name in ("bsdtar", "gpg", "gpgv", "git", "patch", "xorriso",
                      "mkfs.fat", "mcopy", "mksquashfs", "openssl", "unshare",
                      "mount", "umount", "chroot", "readelf", "systemd-nspawn"):
             (self.bin / name).symlink_to("/usr/bin/true")

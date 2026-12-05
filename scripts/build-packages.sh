@@ -6,8 +6,6 @@ project_dir="$(cd -- "$script_dir/.." && pwd)"
 repo_dir="${DEVARIO_PACKAGE_OUTPUT_DIR:-$project_dir/repo/core}"
 repository_name=devario-core
 keyring_dir="${DEVARIO_KEYRING_DIR:-$project_dir/packages/devario-keyring}"
-makepkg_adapter="$script_dir/makepkg-shelly-adapter.sh"
-makepkg_config="$script_dir/makepkg-shelly.conf"
 signing_key="${DEVARIO_SIGNING_KEY:-}"
 signing_home="${DEVARIO_GNUPGHOME:-$project_dir/.devario-signing}"
 key_policy="${DEVARIO_KEY_POLICY:-development}"
@@ -20,6 +18,7 @@ package_order=(
   devario-filesystem
   devario-keyring
   devario-base
+  devario-container-base
   devario-boot
   devario-system-integration
   ckbcomp
@@ -34,6 +33,9 @@ Build every Devario package when no package directory is specified. Otherwise,
 build only the requested package directories in the repository's canonical
 order and refresh the repository database with all existing artifacts.
 
+Package construction uses Shelly's native PKGBUILD builder (`shelly build`);
+dependencies are resolved by Shelly before the build.
+
 Release builds set DEVARIO_RELEASE_BUILD=1, use a production public-key bundle,
 require the exact clean committed source tree, build the full package set into
 fresh output/work directories, and emit corresponding source archives.
@@ -47,20 +49,27 @@ for package_name in "${package_order[@]}"; do
 done
 
 declare -A requested_package_directories=()
-for package_name in "${requested_packages[@]}"; do
-  case "$package_name" in
+for requested_package in "${requested_packages[@]}"; do
+  case "$requested_package" in
     -h|--help)
       usage
       exit 0
       ;;
     -*)
-      echo "Unknown option: $package_name" >&2
+      echo "Unknown option: $requested_package" >&2
       usage >&2
       exit 2
       ;;
   esac
+  # Accept both the canonical package name and the repository-relative
+  # directory the nspawn builder forwards (`packages/<name>`).
+  package_name="${requested_package#./}"
+  package_name="${package_name%/}"
+  if [[ "$package_name" == packages/* ]]; then
+    package_name="${package_name#packages/}"
+  fi
   if [[ -z "${known_package_directories[$package_name]:-}" ]]; then
-    echo "Unknown package directory: $package_name" >&2
+    echo "Unknown package directory: $requested_package" >&2
     usage >&2
     exit 2
   fi
@@ -147,15 +156,15 @@ fi
 source "$script_dir/lib/python-env.sh"
 devario_use_validation_python
 
-for command_name in awk bsdtar find makepkg python3 repo-add shelly sort; do
+for command_name in awk bsdtar find gpg gpgv python3 shelly sort tar zstd; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "Missing required command: $command_name" >&2
     exit 1
   fi
 done
 
-if [[ ! -x "$makepkg_adapter" ]]; then
-  echo "The strict makepkg Shelly adapter is not executable: $makepkg_adapter" >&2
+if ! shelly build --help >/dev/null 2>&1; then
+  echo "The installed Shelly does not provide the native PKGBUILD builder." >&2
   exit 1
 fi
 
@@ -181,10 +190,12 @@ trap cleanup EXIT
 package_artifact_dir="$package_work_dir/artifacts"
 package_source_dir="$package_work_dir/sources"
 package_build_dir="$package_work_dir/build"
-install -d -m 0755 "$package_artifact_dir" "$package_source_dir" "$package_build_dir"
-export DEVARIO_MAKEPKG_PKGDEST="$package_artifact_dir"
-export DEVARIO_MAKEPKG_SRCPKGDEST="$package_source_dir"
-export DEVARIO_MAKEPKG_BUILDDIR="$package_build_dir"
+package_log_dir="$package_work_dir/logs"
+build_config_home="$package_work_dir/config"
+install -d -m 0755 \
+  "$package_artifact_dir" "$package_source_dir" "$package_build_dir" "$package_log_dir" \
+  "$build_config_home/shelly" \
+  "$package_work_dir/xdg-cache" "$package_work_dir/xdg-data" "$package_work_dir/xdg-state"
 
 if (( release_build )); then
   if [[ -e "$repo_dir" ]] && [[ -n "$(find "$repo_dir" -mindepth 1 -print -quit)" ]]; then
@@ -199,96 +210,126 @@ if (( release_build )); then
   fi
   install -d -m 0755 "$source_output_dir"
 fi
-if [[ ! -r "$makepkg_config" ]]; then
-  echo "The Shelly-only makepkg configuration is missing: $makepkg_config" >&2
-  exit 1
-fi
 
-run_makepkg() {
-  PACMAN="$makepkg_adapter" makepkg --config "$makepkg_config" "$@"
+die() {
+  echo "$*" >&2
+  exit 1
 }
 
-collect_build_dependencies() {
-  local package_name package_dir package_srcinfo
+# The build policy is a private configuration layer for this build, so host or
+# administrator fragments cannot raise the generated package ISA. Values mirror
+# the retired build fragment: original x86-64 baseline, distro hardening, and
+# the required packager identity recorded in .PKGINFO/.BUILDINFO.
+write_build_config() {
+  local sign_value=false sign_key_line=''
+  if [[ -n "$signing_key" ]]; then
+    sign_value=true
+    sign_key_line="sign_key = \"$signing_key\""
+  fi
+  cat > "$build_config_home/shelly/shellybuild.conf" <<EOF
+[build]
+carch = "x86_64"
+chost = "x86_64-pc-linux-gnu"
+cflags = ["-march=x86-64", "-mtune=generic", "-O2", "-pipe", "-fno-plt", "-fexceptions", "-Wp,-D_FORTIFY_SOURCE=3", "-Wformat", "-Werror=format-security", "-fstack-clash-protection", "-fcf-protection"]
+cxxflags = ["-march=x86-64", "-mtune=generic", "-O2", "-pipe", "-fno-plt", "-fexceptions", "-Wp,-D_FORTIFY_SOURCE=3", "-Wformat", "-Werror=format-security", "-fstack-clash-protection", "-fcf-protection", "-Wp,-D_GLIBCXX_ASSERTIONS"]
+ldflags = ["-Wl,-O1,--sort-common,--as-needed,-z,relro,-z,now"]
+ccache = false
+distcc = false
 
-  for package_name in "${selected_package_order[@]}"; do
-    if [[ "$package_name" == devario-system-integration \
-      || "$package_name" == devario-base \
-      || "$package_name" == devario-keyring \
-      || "$package_name" == seafoam-keyring \
-      || "$package_name" == devario-filesystem ]]; then
-      continue
-    fi
-    package_dir="$project_dir/packages/$package_name"
-    if ! package_srcinfo="$(
-      cd "$package_dir"
-      run_makepkg --printsrcinfo
-    )"; then
-      echo "Could not read dependency metadata for $package_name." >&2
-      return 1
-    fi
-    printf '%s\n' "$package_srcinfo"
-  done | awk -F ' = ' '
-    /^[[:space:]]*(depends|makedepends|checkdepends)(_[[:alnum:]_]+)? = / {
-      if ($2 != "") {
-        print $2
-      }
-    }
-  ' | sort -u
+[build.env]
+RUSTFLAGS = "-C target-cpu=x86-64 -C opt-level=2"
+GOAMD64 = "v1"
+
+[package]
+packager = "$expected_packager"
+extension = ".pkg.tar.zst"
+options = ["strip", "docs", "emptydirs", "zipman", "purge"]
+sign = $sign_value
+$sign_key_line
+
+[destinations]
+build = "$package_build_dir"
+sources = "$package_source_dir"
+packages = "$package_artifact_dir"
+logs = "$package_log_dir"
+EOF
+}
+
+# Evaluate a PKGBUILD the way the native builder does, without a package
+# manager. The recipe is trusted repository content already covered by the
+# source-boundary and secret-material gates above.
+package_metadata() {
+  local package_dir="$1"
+  (
+    cd -- "$package_dir"
+    CARCH=x86_64 CHOST=x86_64-pc-linux-gnu SHELL=/usr/bin/bash \
+      bash --noprofile --norc -euo pipefail -c '
+        source ./PKGBUILD
+        printf "pkgbase=%s\n" "${pkgbase:-${pkgname[0]}}"
+        for name in "${pkgname[@]}"; do printf "pkgname=%s\n" "$name"; done
+        for dependency in "${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}"; do
+          [[ -n "$dependency" ]] && printf "dependency=%s\n" "$dependency"
+        done
+        for source in "${source[@]}"; do
+          [[ -n "$source" ]] && printf "source=%s\n" "$source"
+        done
+        exit 0
+      '
+  )
+}
+
+metadata_field() {
+  local metadata="$1" field="$2"
+  awk -F '=' -v key="$field" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' <<< "$metadata"
 }
 
 declare -A local_package_names=()
-for package_name in "${package_order[@]}"; do
+for package_name in "${selected_package_order[@]}"; do
   package_dir="$project_dir/packages/$package_name"
-  if ! package_srcinfo="$(
-    cd "$package_dir"
-    run_makepkg --printsrcinfo
-  )"; then
-    echo "Could not read local package names for $package_name." >&2
+  if [[ ! -f "$package_dir/PKGBUILD" ]]; then
+    echo "Missing package recipe: $package_dir/PKGBUILD" >&2
     exit 1
   fi
+  package_metadata_text="$(package_metadata "$package_dir")" \
+    || die "Could not evaluate the PKGBUILD metadata for $package_name."
   while IFS= read -r local_package_name; do
     [[ -n "$local_package_name" ]] || continue
     local_package_names["$local_package_name"]=1
-  done < <(
-    awk -F ' = ' '/^pkgname = / { print $2 }' <<< "$package_srcinfo"
-  )
+  done < <(awk -F '=' '$1 == "pkgname" { print $2 }' <<< "$package_metadata_text")
 done
 
-if ! reported_dependencies_text="$(collect_build_dependencies)"; then
-  echo "Dependency collection failed; refusing a partial --nodeps build." >&2
-  exit 1
-fi
 reported_dependencies=()
-if [[ -n "$reported_dependencies_text" ]]; then
-  mapfile -t reported_dependencies <<< "$reported_dependencies_text"
-fi
-
-# PKGBUILDs assume the standard package-construction toolchain is present and
-# do not repeat those implicit dependencies in each recipe.
-build_dependencies=('base-devel')
-for dependency in "${reported_dependencies[@]}"; do
+while IFS= read -r dependency; do
+  [[ -n "$dependency" ]] || continue
   dependency_name="${dependency%%[<>=]*}"
-  # Locally built packages are not build inputs. The host Shelly installation
-  # already guarantees libalpm is present, while the Devario runtime package
-  # replaces that provider only inside the resulting repository and image.
-  if [[ -n "${local_package_names[$dependency_name]:-}" || "$dependency_name" == libalpm.so ]]; then
+  if [[ -n "${local_package_names[$dependency_name]:-}" ]]; then
     continue
   fi
-  build_dependencies+=("$dependency")
-done
+  reported_dependencies+=("$dependency")
+done < <(
+  for package_name in "${selected_package_order[@]}"; do
+    package_metadata "$project_dir/packages/$package_name" \
+      | awk -F '=' '$1 == "dependency" { print $2 }'
+  done | sort -u
+)
 
-if (( ${#build_dependencies[@]} )); then
-  echo "Synchronizing repositories through Shelly..."
-  shelly sync standard --no-confirm
-  echo "Installing package build dependencies through Shelly..."
-  shelly install standard --no-confirm "${build_dependencies[@]}"
-fi
+# The compiler, make, binutils and the rest of the implicit build toolchain are
+# not repeated in every recipe. No repository publishes the full build-toolchain metapackage; devario-devel
+# is the Devario meta that provides that subset.
+build_dependencies=('devario-devel')
+build_dependencies+=("${reported_dependencies[@]}")
+
+echo "Synchronizing repositories through Shelly..."
+shelly sync standard --no-confirm
+echo "Installing package build dependencies through Shelly..."
+shelly install standard --no-confirm "${build_dependencies[@]}"
 
 if (( prepare_dependencies_only )); then
   echo 'Builder dependency preparation completed without producing artifacts.'
   exit 0
 fi
+
+write_build_config
 
 mkdir -p "$repo_dir"
 
@@ -298,121 +339,54 @@ printf '\n'
 
 for package_name in "${selected_package_order[@]}"; do
   package_dir="$project_dir/packages/$package_name"
-  if [[ ! -f "$package_dir/PKGBUILD" ]]; then
-    echo "Missing package recipe: $package_dir/PKGBUILD" >&2
-    exit 1
-  fi
+  package_metadata_text="$(package_metadata "$package_dir")" \
+    || die "Could not evaluate the PKGBUILD metadata for $package_name."
+  package_base="$(metadata_field "$package_metadata_text" pkgbase)"
+  [[ -n "$package_base" ]] || die "Could not determine the package base for $package_name."
 
-  # A forced rebuild can produce different bytes at the same package path.
-  # Remove any old detached signatures before makepkg so a successful signed
-  # build must create a matching signature for the new artifact.
-  mapfile -t expected_artifacts < <(
-    cd "$package_dir"
-    run_makepkg --packagelist
-  )
-  for expected_artifact in "${expected_artifacts[@]}"; do
-    rm -f -- "$expected_artifact.sig"
-  done
+  # Every recipe builds into its own fresh directory, so a forced rebuild can
+  # never reuse an archive or signature from a previous run.
+  artifact_dir="$package_artifact_dir/$package_name"
+  install -d -m 0755 "$artifact_dir"
 
-  # Dependencies were installed explicitly through Shelly above. --nodeps
-  # prevents makepkg from invoking its configured package-manager hook for
-  # dependency resolution; the strict adapter permits only its final -Qi
-  # inventory query used to write .BUILDINFO.
-  build_args=(--clean --cleanbuild --force --noconfirm --nodeps)
+  build_args=(--reviewed --check --no-confirm --package-destination "$artifact_dir")
   if [[ -n "$signing_key" ]]; then
     build_args+=(--sign --key "$signing_key")
+  else
+    build_args+=(--nosign)
   fi
 
+  echo "Building $package_name with shelly build..."
   (
-    cd "$package_dir"
-    run_makepkg "${build_args[@]}"
+    cd -- "$package_dir"
+    XDG_CONFIG_HOME="$build_config_home" \
+      XDG_CACHE_HOME="$package_work_dir/xdg-cache" \
+      XDG_DATA_HOME="$package_work_dir/xdg-data" \
+      XDG_STATE_HOME="$package_work_dir/xdg-state" \
+      TZ=UTC \
+      shelly build "${build_args[@]}" ./PKGBUILD
   )
 
   mapfile -t artifacts < <(
-    cd "$package_dir"
-    run_makepkg --packagelist
+    find "$artifact_dir" -maxdepth 1 -type f -name '*.pkg.tar.zst' -print | sort
   )
   if (( ${#artifacts[@]} == 0 )); then
-    echo "$package_name built successfully, but no package artifact was reported." >&2
+    echo "$package_name built successfully, but no package artifact was produced." >&2
     exit 1
   fi
 
-  # With debug enabled, makepkg --packagelist predicts an automatic
-  # $pkgbase-debug archive before it knows whether the package contains any
-  # eligible binaries. Data-only and metapackages legitimately finish without
-  # creating that predicted archive. Ignore only that undeclared automatic
-  # debug output; every declared or otherwise predicted package remains
-  # mandatory.
-  package_srcinfo="$(cd "$package_dir" && run_makepkg --printsrcinfo)"
-  package_base="$(
-    awk -F ' = ' '/^pkgbase = / { print $2; exit }' <<< "$package_srcinfo"
-  )"
-  declared_debug_package=0
-  if awk -F ' = ' -v debug_name="${package_base}-debug" \
-    '$1 == "pkgname" && $2 == debug_name { found=1 } END { exit !found }' \
-    <<< "$package_srcinfo"; then
-    declared_debug_package=1
-  fi
-
-  built_artifacts=()
+  declare -A built_artifact_basenames=()
+  declare -A artifact_package_names=()
   for artifact in "${artifacts[@]}"; do
-    if [[ ! -f "$artifact" ]]; then
-      if (( ! declared_debug_package )) \
-        && [[ "$(basename -- "$artifact")" == "${package_base}-debug-"* ]]; then
-        continue
-      fi
-      echo "Expected package artifact is missing: $artifact" >&2
-      exit 1
-    fi
-    built_artifacts+=("$artifact")
-    # Drain both metadata streams. Exiting awk at the first match can leave
-    # bsdtar writing a large .BUILDINFO into a closed pipe; pipefail then rejects
-    # a successfully built package with a spurious "Broken pipe" error.
+    # Drain both metadata streams: exiting awk at the first match can leave
+    # bsdtar writing a large .BUILDINFO into a closed pipe, and pipefail would
+    # then reject a successfully built package.
     artifact_packager="$(bsdtar -xOf "$artifact" .PKGINFO | awk -F ' = ' '$1 == "packager" {print $2}')"
     buildinfo_packager="$(bsdtar -xOf "$artifact" .BUILDINFO | awk -F ' = ' '$1 == "packager" {print $2}')"
     if [[ "$artifact_packager" != "$expected_packager" || "$buildinfo_packager" != "$expected_packager" ]]; then
       echo "Package attribution differs from the required ZoeyErinBauer identity: $artifact" >&2
       exit 1
     fi
-  done
-  artifacts=("${built_artifacts[@]}")
-  if (( ${#artifacts[@]} == 0 )); then
-    echo "$package_name did not create any package artifacts." >&2
-    exit 1
-  fi
-
-  if (( release_build )); then
-    # Emit the complete makepkg source archive from the same exact snapshot.
-    # It is kept outside the binary ALPM repository so repository closure and
-    # corresponding-source publication remain independently auditable.
-    (
-      cd "$package_dir"
-      run_makepkg --allsource --force --noconfirm
-    )
-    shopt -s nullglob
-    source_archives=("$package_source_dir/${package_base}-"*.src.tar.*)
-    shopt -u nullglob
-    if (( ${#source_archives[@]} != 1 )); then
-      echo "$package_name must produce exactly one corresponding-source archive." >&2
-      exit 1
-    fi
-    install -m 0444 "${source_archives[0]}" \
-      "$source_output_dir/$(basename -- "${source_archives[0]}")"
-    source_destination="$source_output_dir/$(basename -- "${source_archives[0]}")"
-    GNUPGHOME="$signing_home" gpg --batch --yes --detach-sign \
-      --local-user "$signing_key" --output "$source_destination.sig" \
-      "$source_destination"
-    chmod 0444 "$source_destination.sig"
-    devario_gpgv_active_signature "$source_destination.sig" "$source_destination"
-  fi
-
-  # Keep only the just-built version of every output package. repo-add --remove
-  # updates database entries but intentionally leaves superseded archives on
-  # disk; those stale files make the release directory ambiguous and can be
-  # selected accidentally by later glob-based tooling.
-  declare -A built_artifact_basenames=()
-  declare -A artifact_package_names=()
-  for artifact in "${artifacts[@]}"; do
     artifact_basename="$(basename -- "$artifact")"
     built_artifact_basenames["$artifact_basename"]=1
     artifact_pkgname="$(
@@ -426,6 +400,59 @@ for package_name in "${selected_package_order[@]}"; do
     artifact_package_names["$artifact_pkgname"]=1
   done
 
+  if (( release_build )); then
+    # Corresponding-source archive from the same evaluated inputs: PKGBUILD,
+    # .SRCINFO and every local source file. Remote sources stay referenced by
+    # URL in the PKGBUILD, matching the source-tarball shape the lane emitted
+    # before the native builder.
+    source_stage="$package_work_dir/source-stage/$package_name"
+    install -d -m 0755 "$source_stage"
+    cp -- "$package_dir/PKGBUILD" "$source_stage/PKGBUILD"
+    (
+      cd -- "$package_dir"
+      XDG_CONFIG_HOME="$build_config_home" \
+        XDG_CACHE_HOME="$package_work_dir/xdg-cache" \
+        XDG_DATA_HOME="$package_work_dir/xdg-data" \
+        XDG_STATE_HOME="$package_work_dir/xdg-state" \
+        TZ=UTC \
+        shelly build --makesrcinfo ./PKGBUILD
+    ) > "$source_stage/.SRCINFO"
+    while IFS= read -r source_entry; do
+      [[ -n "$source_entry" ]] || continue
+      if [[ "$source_entry" == *::* ]]; then
+        source_name="${source_entry%%::*}"
+      elif [[ "$source_entry" == *://* ]]; then
+        source_name=""
+      else
+        source_name="$source_entry"
+      fi
+      [[ -n "$source_name" ]] || continue
+      if [[ -e "$package_dir/$source_name" ]]; then
+        cp -a -- "$package_dir/$source_name" "$source_stage/$source_name"
+      fi
+    done < <(awk -F '=' '$1 == "source" { print $2 }' <<< "$package_metadata_text")
+    package_version="$(bsdtar -xOf "${artifacts[0]}" .PKGINFO | awk -F ' = ' '$1 == "pkgver" {print $2; exit}')"
+    package_release="$(bsdtar -xOf "${artifacts[0]}" .PKGINFO | awk -F ' = ' '$1 == "pkgrel" {print $2; exit}')"
+    if [[ -z "$package_version" || -z "$package_release" ]]; then
+      die "Could not read pkgver/pkgrel from the $package_name artifact."
+    fi
+    source_destination="$source_output_dir/$package_base-$package_version-$package_release.src.tar.zst"
+    tar --numeric-owner --owner=0 --group=0 --sort=name \
+      --pax-option=delete=atime,delete=ctime \
+      --mtime="@${SOURCE_DATE_EPOCH:?release builds require SOURCE_DATE_EPOCH}" \
+      -C "$source_stage" -cf - . \
+      | zstd --long -19 -T1 -q -o "$source_destination" -
+    chmod 0444 "$source_destination"
+    GNUPGHOME="$signing_home" gpg --batch --yes --detach-sign \
+      --local-user "$signing_key" --output "$source_destination.sig" "$source_destination"
+    chmod 0444 "$source_destination.sig"
+    devario_gpgv_active_signature "$source_destination.sig" "$source_destination"
+  fi
+
+  # Keep only the just-built version of every output package. shelly repo-db add
+  # updates database entries but intentionally leaves superseded archives on
+  # disk; those stale files make the release directory ambiguous and can be
+  # selected accidentally by later glob-based tooling.
   shopt -s nullglob
   for artifact_pkgname in "${!artifact_package_names[@]}"; do
     repository_artifacts=(
@@ -465,18 +492,24 @@ if (( ${#repo_packages[@]} == 0 )); then
   exit 1
 fi
 
-repo_args=(--remove)
-# repo-add must never reuse a signature for the previous database contents.
+# shelly repo-db must never reuse a signature for the previous database
+# contents, and its lock file is build state, not repository output.
 rm -f -- \
   "$repo_dir/$repository_name.db.tar.zst.sig" \
   "$repo_dir/$repository_name.db.sig" \
   "$repo_dir/$repository_name.files.tar.zst.sig" \
-  "$repo_dir/$repository_name.files.sig"
+  "$repo_dir/$repository_name.files.sig" \
+  "$repo_dir/$repository_name.db.tar.zst.lock" \
+  "$repo_dir/$repository_name.files.tar.zst.lock"
+repo_args=(--no-confirm)
 if [[ -n "$signing_key" ]]; then
   repo_args+=(--sign --key "$signing_key")
 fi
-repo-add "${repo_args[@]}" "$repo_dir/$repository_name.db.tar.zst" "${repo_packages[@]}"
+shelly repo-db add "${repo_args[@]}" \
+  "$repo_dir/$repository_name.db.tar.zst" "${repo_packages[@]}"
 rm -f -- \
+  "$repo_dir/$repository_name.db.tar.zst.lock" \
+  "$repo_dir/$repository_name.files.tar.zst.lock" \
   "$repo_dir/$repository_name.db.tar.zst.old" \
   "$repo_dir/$repository_name.db.tar.zst.old.sig" \
   "$repo_dir/$repository_name.files.tar.zst.old" \

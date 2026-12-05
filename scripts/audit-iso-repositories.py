@@ -27,7 +27,9 @@ def records(path, repository):
                 fields[lines[0].strip("%")] = lines[1:]
             result.append(dict(name=fields["NAME"][0], version=fields["VERSION"][0],
                                repository=repository, depends=fields.get("DEPENDS", []),
-                               provides=fields.get("PROVIDES", []), filename=fields["FILENAME"][0]))
+                               provides=fields.get("PROVIDES", []),
+                               filename=fields["FILENAME"][0],
+                               sha256=(fields.get("SHA256SUM") or [""])[0]))
     return result
 
 
