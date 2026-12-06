@@ -16,9 +16,6 @@ management service, or external edition overlay. See the
 [Devario OS architecture](docs/architecture.md) for component and trust
 boundaries.
 
-To try Devario on physical hardware, follow
-[Create and Boot a Devario USB Drive](docs/Create-and-Boot-Devario-USB.md).
-
 ## Independent distribution, Arch-compatible ecosystem
 
 Devario maintains its own system integration, signed package repositories,
@@ -372,8 +369,9 @@ and overrides label/UUID live roots with `root=live:/dev/mapper/ventoy`
 (`ventoy-compat.sh`); directly written media keep the UUID-based entries.
 
 The native ISO build prerequisites and pending full-image verification are
-documented in [ISO construction](docs/ISO-BUILDER.md). Snapshot and bootstrap
-URLs in release examples must be provisioned before use.
+documented in
+[the `devario-iso-builder` repository](https://github.com/Seafoam-Labs/devario-iso-builder).
+Snapshot and bootstrap URLs in release examples must be provisioned before use.
 
 ## Package-management boundary
 
@@ -602,9 +600,7 @@ Shelly:
 
 Python validation dependencies are prepared automatically in an isolated virtual
 environment from hash-pinned wheels. Python must provide `venv` and `ensurepip`;
-no `python-jsonschema` repository package is required. See
-[Python validation preparation](docs/ISO-BUILDER.md#python-validation-preparation)
-for offline caches and standalone validator commands.
+no `python-jsonschema` repository package is required.
 Source validation also requires Node.js to execute the live installer's Polkit
 rule against allowed and denied authorization requests.
 
@@ -791,7 +787,7 @@ Build the ISO using the pinned Devario builder. The wrapper verifies the local
 Shelly binary, and initializes a temporary verification keyring outside the live
 root. The declarative profile lives in `iso/profile.json`. Supply the complete
 repository through `DEVARIO_CORE_REPO_DIR`.
-See [ISO builder prerequisites and verification](docs/ISO-BUILDER.md).
+See [the `devario-iso-builder` repository](https://github.com/Seafoam-Labs/devario-iso-builder).
 
 ```sh
 sudo ./scripts/build-iso.sh
@@ -1030,7 +1026,6 @@ Before publishing an image, verify that:
     `/boot/loader/entries/devario*.conf` and the deployed systemd-boot binaries, and leaves the system bootable.
     Verify that the active release contains `devario` in `uname -r` and that
     both normal and fallback systemd-boot entries use the matching artifact names.
-    See [the boot contract and recovery instructions](docs/DRACUT-BOOT.md).
 13. On Turing-or-newer NVIDIA hardware, `/run/devario/gpu-driver` contains
     `nvidia`, `nvidia-smi` succeeds, and
     `/sys/module/nvidia_drm/parameters/modeset` contains `Y`. Also verify that a
