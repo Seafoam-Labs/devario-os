@@ -26,6 +26,27 @@ are published (`podman`, `docker`, `buildah`, …); what is missing there is pol
 is in `iso/packages.x86_64`, rootless subuid/subgid ranges are empty, and UFW's default
 forward policy conflicts with published container ports. That belongs in a separate plan.
 
+## Known issues
+
+The published image (`base-20261207.1`, and `base`/`latest` while they point at the
+same digest) has two consumer-facing defects. Remove this section once a replacement
+image fixes both.
+
+1. **`/tmp` is mode 0755, not 1777.** Unprivileged processes cannot create files
+   there, so `config.guess`/`configure` fail with `cannot create a temporary directory
+   in /tmp`. Use `TMPDIR=/var/tmp` or, as root, `chmod 1777 /tmp` inside the container.
+   A full volume-backed provision reinstalls `devario-filesystem`, which resets `/tmp`
+   in that container, but the image layer itself remains wrong.
+2. **Reinstalling or upgrading a package the image ships fails with
+   `CrossDeviceRename`.** The local database lives on the overlay layer and RLPM
+   renames an installed record during the swap; renaming a lower-layer directory
+   returns `EXDEV`. New packages install normally, but reinstalling one the image
+   already ships (`shelly install <package>`) fails, and `shelly upgrade` aborts as
+   soon as it has to replace one. Run `/var/lib/shelly` and `/var/cache/shelly` on
+   named volumes, and recreate a populated volume with the container root that
+   produced it. Until this is fixed, the image cannot satisfy the "must update
+   itself" principle without volume-backed state.
+
 ## Principles
 
 - Images are assembled by a Shelly package transaction against signed repositories, not
