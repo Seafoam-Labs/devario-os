@@ -530,8 +530,12 @@ class ContainerProducerTests(unittest.TestCase):
         second_output.mkdir()
         second = producer.create_archive(root, second_output, {"sourceDateEpoch": 1700000000})
         self.assertEqual(producer.sha256_file(first), producer.sha256_file(second))
-        with tarfile.open(first) as archive:
-            self.assertEqual({member.mtime for member in archive.getmembers()}, {1700000000})
+        # tarfile reads zstd only from Python 3.14, so decompress explicitly.
+        with tempfile.TemporaryFile() as plain:
+            subprocess.run(["zstd", "-dc", str(first)], stdout=plain, check=True)
+            plain.seek(0)
+            with tarfile.open(fileobj=plain, mode="r:") as archive:
+                self.assertEqual({member.mtime for member in archive.getmembers()}, {1700000000})
         listing = producer.archive_listing(first)
         self.assertTrue(all(line == "./" or line.startswith("./") for line in listing))
         producer.write_checksum(first)
