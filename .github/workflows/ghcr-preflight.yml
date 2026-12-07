@@ -48,7 +48,7 @@ jobs:
       - name: Create a zstd-layer OCI archive
         run: |
           echo "TAG=preflight-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
-          skopeo copy --dest-compression-format zstd \
+          skopeo copy --dest-compress-format zstd \
             "docker://${{ inputs.source_image }}" \
             "oci-archive:$RUNNER_TEMP/preflight.oci.tar:preflight"
           skopeo inspect --raw "oci-archive:$RUNNER_TEMP/preflight.oci.tar:preflight" \
