@@ -3,13 +3,16 @@
 Status: packaging is settled and published. `devario-container-base` `1-3` is live in
 `devario-core`, verified against the repository signing key and gated by
 `scripts/verify-container-base-package.sh` (from `scripts/validate.sh` and
-`scripts/stage-installer-packages.sh`). Work items 1–4 and 6–9 below are done. The
+`scripts/stage-installer-packages.sh`). Work items 1–9 below are done. The
 producer is `scripts/build-container-base.py`, gated by
 `tests/test-container-producer.py` from `scripts/validate.sh`; it writes one output
-directory with the signed-archive inputs and the OCI image tarball. The first published
-archive still needs a privileged assembly run and the maintainer's signature. What
-remains is item 5, the registry/cosign/tag decision; the archive signing key and hosting
-are settled under item 4.
+directory with the release artifacts and the OCI image tarball, and `--sign` signs
+both. Item 5 is decided and implemented as a publisher-only lane: the controlled host
+assembles and signs both artifacts, and `.github/workflows/container-images.yml`
+verifies the signed release and publishes the image to GHCR
+(`ghcr.io/seafoam-labs/devario`) with keyless cosign. The first live release — a
+privileged assembly, the maintainer's signatures over both artifacts and the first
+GHCR push — remains the acceptance gate.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -150,13 +153,16 @@ rather than shellystrap.
    `ENTRYPOINT ["/usr/bin/devario-container-entrypoint"]`, `CMD ["/usr/bin/bash"]`,
    and the standard `org.opencontainers.image.*` labels (title, version, revision,
    created, source, licenses).
-4. **Signing and attestation.** Keyless cosign from the CI OIDC identity for the image,
-   detached GPG for the archive (production key, maintainer's signing machine; assembly
-   emits unsigned artifacts), and an inventory JSON beside the image digest following the
-   shape produced by `scripts/verify-image-boundary.sh --write-inventory`.
-5. **Publication.** One registry to start (GitHub Container Registry), tags encoding date
-   and job id (`base-20261202.0.14`), with `base` and `latest` tracking the newest build.
-   Docker Hub and quay.io can be added later without changing the build.
+4. **Signing and attestation.** Detached GPG for the archive **and** the OCI tarball
+   (production key, maintainer's signing machine; assembly emits unsigned artifacts),
+   keyless cosign from the workflow OIDC identity for the published image digest, and
+   an inventory JSON beside the image digest following the shape produced by
+   `scripts/verify-image-boundary.sh --write-inventory`.
+5. **Publication.** One registry to start (GitHub Container Registry), versioned tags
+   derived from the release tag (`bootstrap-20261202.1` → `base-20261202.1`), with
+   `base` and `latest` tracking the newest release and moved only after the image
+   digest is signed and verified. Docker Hub and quay.io can be added later without
+   changing the build.
 
 ## Producer, archive and image
 
@@ -176,7 +182,7 @@ the same pruned tree.
 root. `--work` must be fresh and `--output` must be fresh or empty; a re-run is a new
 build. The output directory contains:
 
-- `devario-bootstrap-x86_64.tar.zst`, its optional `.sig` and its `.sha256`;
+- `devario-bootstrap-x86_64.tar.zst`, its `.sig` (with `--sign`) and its `.sha256`;
 - `build-inputs.json` — the pinned closure, archive settings and repository snapshot;
 - `dependency-audit.json` — the preflight name-coverage and exact-dependency record;
 - `repository-snapshot.json` — per-repository URL, database sha256, etag/last-modified
@@ -185,7 +191,8 @@ build. The output directory contains:
   packageBase, licenses, packager}` records from the target root's local database;
 - `isa.json` from `scripts/verify-root-isa.py` and `root-digest.txt` from
   `scripts/tree-closure-digest.py`;
-- `devario-<version>.oci.tar`, its `.sha256` and `image-labels.json`.
+- `devario-<version>.oci.tar`, its `.sig` (with `--sign`), its `.sha256` and
+  `image-labels.json`.
 
 **Preflight and pinning.** The producer fetches each of the eight `.db` and `.db.sig`
 files named by `repositories/defaults.json`, verifies every database with `gpgv` against
@@ -233,8 +240,8 @@ the tree. The config carries `ENV LANG=C.UTF-8`, `ENTRYPOINT
 `org.opencontainers.image.*` labels. The OCI tarball is written with zstd layers and a
 `.sha256` beside it.
 
-**Signing and hosting.** Assembly leaves the archive unsigned. The maintainer signs an
-already assembled output on the machine that holds the production key:
+**Signing and hosting.** Assembly leaves both artifacts unsigned. The maintainer signs
+an already assembled output on the machine that holds the production key:
 
 ```sh
 ./scripts/build-container-base.py \
@@ -244,11 +251,33 @@ already assembled output on the machine that holds the production key:
 
 Signing reuses `devario_validate_keyring_bundle()`,
 `devario_require_active_secret_signer()` and `devario_gpgv_active_signature()`; it
-refuses an existing `.sig`, a signing home that is not mode 0700 or is owned by another
-user, and a checksum that does not match the archive. The signed archive, `.sig` and
-`.sha256` are published as assets of a dated GitHub release
-`bootstrap-<YYYYMMDD>.<n>`; the consumer URL is
+refuses an existing `.sig` for either artifact, a signing home that is not mode 0700
+or is owned by another user, and a checksum that does not match. Both signatures are
+created as temporary files and renamed only after both verify, so a failure cannot
+leave a partial signature set. `--sign` during assembly signs the same two artifacts.
+
+The release is published atomically: create a **draft** release
+`bootstrap-<YYYYMMDD>.<n>`, upload both artifacts with their `.sig` and `.sha256`
+sidecars plus the metadata JSON (`build-inputs.json`, `repository-snapshot.json`,
+`dependency-audit.json`, `CONTAINER-INVENTORY.json`, `isa.json`, `root-digest.txt`,
+`image-labels.json`), re-download the assets into a fresh directory, verify them with
+`scripts/verify-container-release-assets.sh --assets DIR --tag TAG --keyring
+packages/devario-keyring`, then publish. The verifier pins the active signer for both
+signatures, checks both checksums, cross-checks the metadata against the signed bytes
+and the OCI manifest digest, and prints a JSON summary. The SHA-256 sidecars are
+integrity aids; the GPG signatures are the authentication. The consumer URL is
 `https://github.com/Seafoam-Labs/devario-os/releases/download/<tag>/devario-bootstrap-x86_64.tar.zst`.
+
+The `release: published` event starts `.github/workflows/container-images.yml`: it
+checks out the default branch (the keyring and verifier must come from the maintained
+branch, not the release tag), re-verifies the downloaded assets, pushes the OCI
+tarball to `ghcr.io/seafoam-labs/devario:base-<YYYYMMDD>.<n>` with
+`skopeo copy --preserve-digests`, asserts the registry digest equals
+`image-labels.json`'s `manifestDigest`, signs that digest with keyless cosign and
+verifies it against the pinned workflow identity. Only then do `base` and `latest`
+move, and only when the release is the newest `bootstrap-*` tag. The image label
+`org.opencontainers.image.version` stays `base-<YYYYMMDD>`; the release suffix lives
+in the tag.
 
 **Verification status.** The unprivileged preflight and every contract test were run on
 2026-12-05 against the live mirrors; the preflight verified all eight databases and
@@ -573,19 +602,28 @@ expected).
 
 ## CI placement
 
-The only workflow today is `.github/workflows/validate.yml`, which builds nothing that is
-published. The container build will run `scripts/build-container-base.py` in a separate,
-scheduled workflow (for example `container-images.yml`) that assembles the rootfs
-archive, its checksum and the OCI tarball and pushes signed images to a registry. The
-archive signature is produced on the maintainer's signing machine — the existing
-offline-controlled external GnuPG home
-(`DEVARIO_GNUPGHOME`/`DEVARIO_SIGNING_KEY`) that already signs packages; the workflow
-never holds that secret. The maintainer signs the assembled archive and uploads it as
-assets of a dated GitHub release (`bootstrap-<YYYYMMDD>.<n>`), whose
-`releases/download/<tag>/…` URL satisfies the immutable credential-free contract.
-It must not read or write the release inputs under
-`release/`, and its runner needs privileges for mounts and device nodes in the target
-root — a VM-style runner, not a plain container runner.
+`.github/workflows/validate.yml` builds nothing that is published.
+`.github/workflows/container-images.yml` is the publisher-only release lane: it
+triggers on `release: published` for `bootstrap-*` tags (plus `workflow_dispatch` for
+recovery), downloads the release assets, verifies them with
+`scripts/verify-container-release-assets.sh` against the default branch's keyring,
+and publishes the signed OCI image to GHCR. Its permissions are exactly
+`contents: read`, `packages: write` and `id-token: write`; it never runs
+`scripts/build-container-base.py`, never holds the production signing key
+(`DEVARIO_GNUPGHOME`/`DEVARIO_SIGNING_KEY` stay on the maintainer's signing machine),
+and never creates or deletes releases — the maintainer creates the draft, uploads,
+re-verifies and publishes. The release's `releases/download/<tag>/…` URL satisfies
+the immutable credential-free consumer contract. The lane must not read or write the
+release inputs under `release/`.
+
+Fully automated archive assembly in CI is deferred. It needs repository snapshot
+pinning and a reproduce-and-compare gate the producer does not have yet:
+`repositories()` still reads live HTTPS servers from `repositories/defaults.json`,
+and `repository-snapshot.json` is record-only. Until a CI build can be independently
+reproduced and verified, the controlled host remains the build authority and signs
+what it built; a scheduled assembly workflow would be unverifiable. Such a runner
+would also need privileges for mounts and device nodes in the target root — a
+VM-style runner, not a plain container runner.
 
 ## Work required before the first image
 
@@ -608,8 +646,16 @@ Done (details in the sections above):
    covers the unprivileged contract and `scripts/validate.sh` runs it. The coupled
    consumer fix requests `devario-devel` instead of the unpublished `base-devel`
    (`scripts/build-packages-nspawn.sh`, `scripts/build-packages.sh`, `README.md`).
-   Assembly is unsigned; the maintainer signs an existing output with the production key
-   and publishes the archive, `.sig` and `.sha256` as assets of `bootstrap-<YYYYMMDD>.<n>`.
+   Assembly is unsigned; the maintainer signs an existing output — archive and OCI
+   tarball — with the production key and publishes both artifacts, their `.sig` and
+   `.sha256` sidecars and the metadata JSON as assets of `bootstrap-<YYYYMMDD>.<n>`.
+5. Registry, cosign and tag scheme — GHCR at `ghcr.io/seafoam-labs/devario`, keyless
+   cosign from the workflow OIDC identity over the published image digest, versioned
+   tags `base-<YYYYMMDD>.<n>` derived from the release tag, and `base`/`latest`
+   aliases gated on signature verification and the newest-release guard. The
+   release-asset verifier (`scripts/verify-container-release-assets.sh`,
+   `tests/test-container-release-assets.sh`) and the workflow contract test
+   (`tests/test-container-release-workflow.py`) run from `scripts/validate.sh`.
 6. ISA baseline — images advertise x86-64-v3, the measured repository floor;
    `scripts/verify-root-isa.py` gates every assembled root with coverage stated. No
    v2/v1 lane exists or is planned.
@@ -628,11 +674,12 @@ Done (details in the sections above):
    archive. `tests/test-container-base-package.py` proves each rejection; the published
    `1-3` archive passes unchanged. The two recipe copies are still synced by hand.
 
-Remaining:
-
-5. **Confirm registry, cosign credentials and image tag scheme**; the examples assume
-   GitHub Container Registry and `ghcr.io/seafoam-labs/devario`. The archive signing
-   key and hosting are settled under item 4.
+The first live release is the acceptance gate: a privileged assembly at a fixed
+epoch, the maintainer's signatures over both artifacts, the draft release's upload,
+re-download verification and publication, the first GHCR push with keyless cosign
+sign/verify (including the runner's skopeo version and GHCR's zstd layer acceptance),
+and the consumer `build-packages-nspawn.sh --prepare-only` run against the published
+release URL.
 
 ## References
 

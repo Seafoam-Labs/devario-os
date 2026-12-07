@@ -14,9 +14,10 @@ that identifies as `ID=devario`. The image is a pure `FROM scratch` copy of the
 same pruned tree, so both lanes share one transaction and one inventory.
 
 Assembly is unprivileged until the target-root transaction, which runs through
-`sudo unshare --mount` and the pinned assembler's `mounted_root()`. Archive
+`sudo unshare --mount` and the pinned assembler's `mounted_root()`. Release
 signing is a separate step: omit `--work` with `--sign` to sign an already
-assembled output directory on the machine that holds the production key.
+assembled output directory — the archive and the OCI tarball — on the machine
+that holds the production key.
 """
 
 from __future__ import annotations
@@ -992,9 +993,19 @@ def signing_home_outside(path: Path, trees: tuple[Path | None, ...]) -> None:
             fail("The signing home must be outside the source, work and output trees")
 
 
-def sign_archive(
+def release_artifacts(output: Path) -> list[Path]:
+    inputs = output / BUILD_INPUTS
+    if not inputs.is_file() or inputs.is_symlink():
+        fail(f"No build inputs to resolve the release artifacts: {inputs}")
+    version = json.loads(inputs.read_text()).get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"base-[0-9]{8}", version):
+        fail(f"The build inputs have no usable container version: {inputs}")
+    return [output / ARCHIVE, output / f"devario-{version}.oci.tar"]
+
+
+def sign_release(
     output: Path, signing_home: Path | str | None, signing_key: str, keyring: Path
-) -> Path:
+) -> list[Path]:
     if not signing_home or not signing_key:
         fail("Signing requires --signing-home and --signing-key")
     signing_home = Path(signing_home).expanduser().resolve()
@@ -1004,30 +1015,46 @@ def sign_archive(
         fail("The external signing home must be mode 0700")
     if signing_home.stat().st_uid != os.getuid():
         fail("The external signing home must be owned by the invoking user")
-    archive = output / ARCHIVE
-    if not archive.is_file() or archive.is_symlink():
-        fail(f"No assembled container archive to sign: {archive}")
-    signature = Path(str(archive) + ".sig")
-    if signature.exists() or signature.is_symlink():
-        fail(f"Refusing to overwrite an existing signature: {signature}")
+    archive, image = release_artifacts(output)
+    for artifact, label in ((archive, "archive"), (image, "image")):
+        if not artifact.is_file() or artifact.is_symlink():
+            fail(f"No assembled container {label} to sign: {artifact}")
+        signature = Path(str(artifact) + ".sig")
+        if signature.exists() or signature.is_symlink():
+            fail(f"Refusing to overwrite an existing signature: {signature}")
     verify_checksum(archive)
-    run(
-        "bash",
-        "-euc",
-        'source "$1"; devario_validate_keyring_bundle "$2" devario-core production; '
-        'devario_require_active_secret_signer "$3" "$4"; '
-        'GNUPGHOME="$3" gpg --batch --yes --detach-sign '
-        '--local-user "$DEVARIO_SIGNING_FINGERPRINT" '
-        '--output "$5.sig" "$5"; chmod 0444 "$5" "$5.sig"; '
-        'devario_gpgv_active_signature "$5.sig" "$5"',
-        "container-producer",
-        REPOSITORY_LIBRARY,
-        keyring,
-        signing_home,
-        signing_key,
-        archive,
-    )
-    return signature
+    verify_checksum(image)
+    try:
+        run(
+            "bash",
+            "-euc",
+            'source "$1"; devario_validate_keyring_bundle "$2" devario-core production; '
+            'devario_require_active_secret_signer "$3" "$4"; '
+            'for artifact in "$5" "$6"; do '
+            'GNUPGHOME="$3" gpg --batch --yes --detach-sign '
+            '--local-user "$DEVARIO_SIGNING_FINGERPRINT" '
+            '--output "$artifact.sig.new" "$artifact"; '
+            'devario_gpgv_active_signature "$artifact.sig.new" "$artifact"; '
+            'done; '
+            'for artifact in "$5" "$6"; do '
+            'mv -f -- "$artifact.sig.new" "$artifact.sig"; '
+            'chmod 0444 "$artifact" "$artifact.sig"; '
+            'done',
+            "container-producer",
+            REPOSITORY_LIBRARY,
+            keyring,
+            signing_home,
+            signing_key,
+            archive,
+            image,
+        )
+    except subprocess.CalledProcessError:
+        # A failed signature must not leave a partial release behind, not even
+        # as temporary files.
+        for artifact in (archive, image):
+            Path(str(artifact) + ".sig.new").unlink(missing_ok=True)
+        raise
+    return [Path(str(artifact) + ".sig") for artifact in (archive, image)]
 
 
 def stat_mode(path: Path) -> int:
@@ -1128,7 +1155,7 @@ def prepares(args: argparse.Namespace, entries: list[dict[str, str]], epoch: int
     ]
     run(*command)
     if args.sign:
-        sign_archive(args.output, args.signing_home, args.signing_key, args.keyring)
+        sign_release(args.output, args.signing_home, args.signing_key, args.keyring)
 
 
 def prepare(args: argparse.Namespace, epoch: int) -> None:
@@ -1168,8 +1195,9 @@ def sign_only(args: argparse.Namespace) -> None:
     if not args.output.is_dir():
         fail(f"The container output directory does not exist: {args.output}")
     signing_home_outside(args.signing_home, (PROJECT, args.output))
-    signature = sign_archive(args.output, args.signing_home, args.signing_key, args.keyring)
-    print(f"Signed {args.output / ARCHIVE} -> {signature}", flush=True)
+    for signature in sign_release(args.output, args.signing_home, args.signing_key, args.keyring):
+        artifact = signature.with_name(signature.name.removesuffix(".sig"))
+        print(f"Signed {artifact} -> {signature}", flush=True)
 
 
 def execute(args: argparse.Namespace) -> int:

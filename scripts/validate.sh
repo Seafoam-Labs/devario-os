@@ -186,6 +186,10 @@ required_files=(
   "$project_dir/tests/test-container-base-package.py"
   "$project_dir/scripts/build-container-base.py"
   "$project_dir/tests/test-container-producer.py"
+  "$project_dir/.github/workflows/container-images.yml"
+  "$script_dir/verify-container-release-assets.sh"
+  "$project_dir/tests/test-container-release-assets.sh"
+  "$project_dir/tests/test-container-release-workflow.py"
   "$project_dir/packages/devario-boot/PKGBUILD"
   "$project_dir/packages/devario-boot/initramfs-update"
   "$project_dir/packages/devario-boot/boot-update"
@@ -343,6 +347,12 @@ if ! python3 "$project_dir/tests/test-container-base-package.py"; then
 fi
 if ! python3 "$project_dir/tests/test-container-producer.py"; then
   fail 'Container producer contract tests failed'
+fi
+if ! bash "$project_dir/tests/test-container-release-assets.sh"; then
+  fail 'Container release asset verifier tests failed'
+fi
+if ! python3 "$project_dir/tests/test-container-release-workflow.py"; then
+  fail 'Container release workflow contract tests failed'
 fi
 if [[ -e "$profile_dir/airootfs/etc/calamares/branding/devario" ]]; then
   fail "Calamares branding must have a single source under /usr/share"

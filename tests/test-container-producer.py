@@ -945,7 +945,7 @@ class ContainerProducerTests(unittest.TestCase):
         with (
             patch.object(producer, "preflight", return_value=plan),
             patch.object(producer, "fetch_cli", return_value=(None, None)),
-            patch.object(producer, "sign_archive") as sign,
+            patch.object(producer, "sign_release") as sign,
             patch.dict(os.environ, DEVARIO_SUDO_NONINTERACTIVE="1"),
             patch.object(producer, "run") as run,
         ):
@@ -959,11 +959,16 @@ class ContainerProducerTests(unittest.TestCase):
         self.assertIn(str(args.work), elevation)
         sign.assert_called_once_with(args.output, args.signing_home, args.signing_key, args.keyring)
 
-    def test_sign_only_signs_an_existing_output(self):
+    def signing_fixture(self):
         self.output.mkdir()
+        plan = self.plan()
+        (self.output / producer.BUILD_INPUTS).write_text(json.dumps(plan))
         archive = self.output / producer.ARCHIVE
         archive.write_bytes(b"archive")
         producer.write_checksum(archive)
+        oci = self.output / f"devario-{plan['version']}.oci.tar"
+        oci.write_bytes(b"oci")
+        producer.write_checksum(oci)
         signing_home = self.base / "signing"
         signing_home.mkdir(mode=0o700)
         keyring = self.base / "keyring"
@@ -972,16 +977,79 @@ class ContainerProducerTests(unittest.TestCase):
         args = self.args(
             work=None, sign=True, signing_home=signing_home, signing_key="A" * 40, keyring=keyring
         )
+        return args, archive, oci
+
+    def test_sign_only_signs_both_artifacts_in_one_helper(self):
+        args, archive, oci = self.signing_fixture()
         with patch.object(producer, "run") as run:
             producer.sign_only(args)
-        command = next(
+        commands = [
             call.args for call in run.call_args_list if call.args and call.args[0] == "bash"
-        )
+        ]
+        self.assertEqual(len(commands), 1)
+        command = commands[0]
         self.assertIn("devario_require_active_secret_signer", command[2])
         self.assertIn("--detach-sign", command[2])
-        (Path(str(archive) + ".sig")).write_text("existing")
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite"):
+        self.assertIn(".sig.new", command[2])
+        self.assertIn("mv -f", command[2])
+        paths = [str(arg) for arg in command]
+        self.assertIn(str(archive), paths)
+        self.assertIn(str(oci), paths)
+
+    def test_sign_only_requires_the_oci_tarball_before_signing(self):
+        args, _archive, oci = self.signing_fixture()
+        oci.unlink()
+        with (
+            patch.object(producer, "run") as run,
+            self.assertRaisesRegex(ValueError, "No assembled container image to sign"),
+        ):
             producer.sign_only(args)
+        run.assert_not_called()
+
+    def test_sign_only_refuses_an_existing_signature_before_any_gpg(self):
+        args, archive, oci = self.signing_fixture()
+        for artifact in (archive, oci):
+            signature = Path(str(artifact) + ".sig")
+            signature.write_text("existing")
+            with (
+                patch.object(producer, "run") as run,
+                self.assertRaisesRegex(ValueError, "Refusing to overwrite"),
+            ):
+                producer.sign_only(args)
+            run.assert_not_called()
+            signature.unlink()
+
+    def test_sign_only_rejects_a_checksum_mismatch_on_either_artifact(self):
+        args, archive, oci = self.signing_fixture()
+        for artifact in (archive, oci):
+            checksum = Path(str(artifact) + ".sha256")
+            original = checksum.read_text()
+            checksum.write_text("0" * 64 + "  " + artifact.name + "\n")
+            with (
+                patch.object(producer, "run") as run,
+                self.assertRaisesRegex(ValueError, "checksum does not match"),
+            ):
+                producer.sign_only(args)
+            run.assert_not_called()
+            checksum.write_text(original)
+
+    def test_second_signature_failure_leaves_no_partial_release(self):
+        args, archive, oci = self.signing_fixture()
+
+        def fake_run(*_args, **_kwargs):
+            # Simulate the bash helper signing the first artifact into a
+            # temporary path and then failing on the second.
+            Path(str(archive) + ".sig.new").write_text("partial")
+            raise subprocess.CalledProcessError(1, "bash")
+
+        with (
+            patch.object(producer, "run", side_effect=fake_run),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            producer.sign_only(args)
+        for artifact in (archive, oci):
+            self.assertFalse(Path(str(artifact) + ".sig").exists())
+            self.assertFalse(Path(str(artifact) + ".sig.new").exists())
 
     def test_signing_requires_key_material_and_a_private_home(self):
         self.output.mkdir()
@@ -1104,7 +1172,7 @@ class ContainerConsumerTests(unittest.TestCase):
         self.assertIn('shelly build "${build_args[@]}" ./PKGBUILD', build)
         self.assertIn("shelly repo-db add", build)
         self.assertIn("--package-destination", build)
-        self.assertIn("packager = \"$expected_packager\"", build)
+        self.assertIn('packager = "$expected_packager"', build)
         self.assertIn('package_name="${package_name#packages/}"', build)
 
     def test_container_base_is_a_known_build_target(self):
