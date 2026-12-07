@@ -10,9 +10,11 @@ directory with the release artifacts and the OCI image tarball, and `--sign` sig
 both. Item 5 is decided and implemented as a publisher-only lane: the controlled host
 assembles and signs both artifacts, and `.github/workflows/container-images.yml`
 verifies the signed release and publishes the image to GHCR
-(`ghcr.io/seafoam-labs/devario`) with keyless cosign. The first live release — a
-privileged assembly, the maintainer's signatures over both artifacts and the first
-GHCR push — remains the acceptance gate.
+(`ghcr.io/seafoam-labs/devario`) with keyless cosign. The first live release,
+`bootstrap-20261207.1`, is published: both artifacts carry the production
+signature, the image is live at
+`ghcr.io/seafoam-labs/devario:base-20261207.1` with `base` and `latest` on the
+same digest, and the consumer `--prepare-only` run verified the release URL.
 
 This document describes how Devario can publish OCI container images
 (`ghcr.io/seafoam-labs/devario:base`) in the way Arch Linux publishes `archlinux:base`,
@@ -661,6 +663,7 @@ Done (details in the sections above):
    release-asset verifier (`scripts/verify-container-release-assets.sh`,
    `tests/test-container-release-assets.sh`) and the workflow contract test
    (`tests/test-container-release-workflow.py`) run from `scripts/validate.sh`.
+   `bootstrap-20261207.1` was the first release through the lane.
 6. ISA baseline — images advertise x86-64-v3, the measured repository floor;
    `scripts/verify-root-isa.py` gates every assembled root with coverage stated. No
    v2/v1 lane exists or is planned.
