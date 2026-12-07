@@ -109,6 +109,17 @@ class ContainerReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.text)
 
+    def test_registry_credentials_reach_skopeo_and_cosign(self):
+        login = next(step for step in self.steps if step.get("name") == "Log in to GHCR")
+        self.assertEqual(login["env"]["DOCKER_CONFIG"], "${{ runner.temp }}/docker")
+        # skopeo reads REGISTRY_AUTH_FILE; cosign (go-containerregistry) reads
+        # DOCKER_CONFIG, so exporting only the former leaves cosign anonymous.
+        self.assertIn('echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"', login["run"])
+        self.assertIn(
+            'echo "REGISTRY_AUTH_FILE=$DOCKER_CONFIG/config.json" >> "$GITHUB_ENV"',
+            login["run"],
+        )
+
     def test_job_never_builds_or_holds_signing_material(self):
         for needle in (
             "build-container-base.py",
