@@ -318,6 +318,106 @@ corresponding-source path is the remaining unrun check; that path only executes 
 the controlled nspawn pipeline, which requires immutable HTTPS bootstrap and
 repository-snapshot URLs, a fresh builder root and a full package-set build.
 
+## Manual release
+
+One maintainer, one controlled host, one GitHub release. The workflow never holds the
+signing key; publishing the release is what starts it.
+
+**Prerequisites.**
+
+- Production GnuPG home on the signing machine: mode 0700, owned by the invoking user,
+  outside the repository, holding the secret key named by
+  `packages/devario-keyring/active-signer`. `DEVARIO_GNUPGHOME` and
+  `DEVARIO_SIGNING_KEY` point at them.
+- `buildah`, `bsdtar`, `zstd`, `gpg`, `gpgv`, `jq`, `curl`, `skopeo` and working
+  `sudo` on the assembly host.
+- `scripts/verify-container-release-assets.sh`, `packages/devario-keyring/` and
+  `.github/workflows/container-images.yml` already committed on the default branch: a
+  release event runs that branch's workflow, not the tag's tree.
+- The org allows Actions to create packages, and the image package is made public after
+  the first push. GHCR creates it private.
+
+**Build and sign.**
+
+```sh
+version_date="$(date -u +%F)"
+epoch="$(date -u -d "$version_date 00:00:00" +%s)"
+tag="bootstrap-$version_date.1"
+
+./scripts/build-container-base.py \
+  --work /var/tmp/devario-container-work \
+  --output /var/tmp/devario-container-out \
+  --source-date-epoch "$epoch" \
+  --sign --signing-home "$DEVARIO_GNUPGHOME" --signing-key "$DEVARIO_SIGNING_KEY"
+```
+
+Both paths must be fresh. The tag's date must equal `build-inputs.json`'s `version`
+(`base-<YYYYMMDD>`), because the verifier derives the release version from the tag.
+`--sign` without `--work` signs an already assembled output.
+
+**Verify, draft, upload, re-verify, publish.**
+
+```sh
+./scripts/verify-container-release-assets.sh \
+  --assets /var/tmp/devario-container-out --tag "$tag" \
+  --keyring packages/devario-keyring
+
+gh release create "$tag" --draft --target "$(git rev-parse HEAD)" \
+  --title "Devario container bootstrap $version_date.1" \
+  --notes-file release-notes.md
+gh release upload "$tag" /var/tmp/devario-container-out/*
+
+mkdir -p /var/tmp/devario-release-redownload
+gh release download "$tag" --dir /var/tmp/devario-release-redownload
+./scripts/verify-container-release-assets.sh \
+  --assets /var/tmp/devario-release-redownload --tag "$tag" \
+  --keyring packages/devario-keyring
+
+gh release edit "$tag" --draft=false
+```
+
+`--target` requires the full commit hash; `gh` rejects a short SHA. Drafts are
+downloadable and verifiable, but only publication triggers the workflow.
+
+**After the run.** Require the workflow's digest assertion and `cosign verify` step to
+pass, then check from an independent host that every tag resolves to the archive's
+digest:
+
+```sh
+for ref in "base-$version_date.1" base latest; do
+  skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/seafoam-labs/devario:$ref"
+done
+```
+
+All three must equal `image-labels.json`'s `manifestDigest`. Verify the signature,
+allowing both identities a release event can carry:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/Seafoam-Labs/devario-os/\.github/workflows/container-images\.yml@refs/(heads/main|tags/bootstrap-[0-9]{8}\.[0-9]+)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/seafoam-labs/devario@<manifest digest>
+```
+
+Then `podman pull` the versioned tag and run the entrypoint check (`grep ^ID=
+/etc/os-release`, `shelly sync`), make the package public, and confirm an anonymous
+`skopeo inspect` works. Finally run the consumer against the published URL, as one
+command:
+
+```sh
+sudo env DEVARIO_BOOTSTRAP_URL="https://github.com/Seafoam-Labs/devario-os/releases/download/$tag/devario-bootstrap-x86_64.tar.zst" DEVARIO_BOOTSTRAP_CACHE=/var/tmp/devario-bootstrap-cache DEVARIO_NSPAWN_ROOT=/var/tmp/devario-bootstrap-root DEVARIO_SHELLY_BOOTSTRAP_REPO=/var/tmp/devario-container-work/packages ./scripts/build-packages-nspawn.sh --prepare-only
+```
+
+The builder bootstrap needs a signed `shelly-cli-*.pkg.tar.zst` with its `.sig`; the
+build's fetched `packages/` directory has them when `repo/core` is empty. Record the
+archive and OCI SHA-256s, the manifest digest and the run URL in the release notes.
+
+**Failures.** If only the image publication failed, rerun it for the same tag with
+`gh workflow run container-images.yml -f release_tag="$tag"`; the assets are
+unchanged. If an asset is wrong, never reuse the tag: delete the release, build and
+sign again, and publish `<n+1>`. Withdrawal is a release operation, not a key
+operation.
+
 ## Package set and variants
 
 Start with a single image, the `base` tag on `ghcr.io/seafoam-labs/devario`. A second
@@ -632,7 +732,7 @@ what it built; a scheduled assembly workflow would be unverifiable. Such a runne
 would also need privileges for mounts and device nodes in the target root — a
 VM-style runner, not a plain container runner.
 
-## Work required before the first image
+## Work items
 
 Done (details in the sections above):
 
@@ -682,12 +782,11 @@ Done (details in the sections above):
    archive. `tests/test-container-base-package.py` proves each rejection; the published
    `1-3` archive passes unchanged. The two recipe copies are still synced by hand.
 
-The first live release is the acceptance gate: a privileged assembly at a fixed
-epoch, the maintainer's signatures over both artifacts, the draft release's upload,
-re-download verification and publication, the first GHCR push with keyless cosign
-sign/verify (including the runner's skopeo version and GHCR's zstd layer acceptance),
-and the consumer `build-packages-nspawn.sh --prepare-only` run against the published
-release URL.
+`bootstrap-20261207.1` passed that gate: a privileged assembly at a fixed epoch,
+both production signatures, the draft upload and re-download verification, the first
+GHCR publication with keyless cosign (including the runner's skopeo and GHCR's zstd
+acceptance) and the consumer `--prepare-only` run against the published URL. The
+procedure is in *Manual release*.
 
 ## References
 
