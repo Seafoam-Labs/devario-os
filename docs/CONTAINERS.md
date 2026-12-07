@@ -274,8 +274,11 @@ branch, not the release tag), re-verifies the downloaded assets, pushes the OCI
 tarball to `ghcr.io/seafoam-labs/devario:base-<YYYYMMDD>.<n>` with
 `skopeo copy --preserve-digests`, asserts the registry digest equals
 `image-labels.json`'s `manifestDigest`, signs that digest with keyless cosign and
-verifies it against the pinned workflow identity. Only then do `base` and `latest`
-move, and only when the release is the newest `bootstrap-*` tag. The image label
+verifies it against the pinned workflow identity. GHCR exposes no OCI 1.1
+referrers API, so cosign writes the signature under the legacy
+`sha256-<digest>.sig` tag and `cosign verify` follows that tag. Only then do
+`base` and `latest` move, and only when the release is the newest `bootstrap-*`
+tag. The image label
 `org.opencontainers.image.version` stays `base-<YYYYMMDD>`; the release suffix lives
 in the tag.
 
