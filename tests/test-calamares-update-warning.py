@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compile the patched FinishedPage against Qt and exercise its real widget.
 
-Pass a pristine, unpacked Calamares 3.4.2 source directory. Only the application
+Pass a pristine, unpacked Calamares 3.4.3 source directory. Only the application
 singletons and restart configuration are stubbed; no installer or reboot runs.
 Requires g++, pkg-config, Qt6 Widgets development files, moc, uic and patch.
 """

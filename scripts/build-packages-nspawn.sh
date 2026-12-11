@@ -273,10 +273,17 @@ if (( release_build )); then
   rm -rf -- "$verification_dir"
 fi
 
-# Native bootstrap roots use Shelly storage directly. Configuration is selected
-# from Devario policy and the controlled snapshot contract.
-install -Dm644 "$project_dir/packages/devario-base/shelly.conf" \
-  "$container_root/etc/shelly.conf"
+# Native bootstrap roots use Shelly storage directly. The signed archive already
+# carries the container policy: it sets no DownloadUser (nothing in this package
+# set creates shelly-downloader, so the RLPM download sandbox cannot start) and
+# it disables the hook worker's network namespace. Replacing that with the
+# installed-system copy breaks sync inside an ephemeral root. Only a bootstrap
+# that ships no configuration falls back to the installed-system copy.
+if [[ ! -f "$container_root/etc/shelly.conf" ]]; then
+  echo 'The bootstrap archive carries no Shelly configuration; installing the installed-system copy.' >&2
+  install -Dm644 "$project_dir/packages/devario-base/shelly.conf" \
+    "$container_root/etc/shelly.conf"
+fi
 if (( release_build )); then
   python3 - "$container_root/etc/shelly.conf" "$repository_snapshot_url" <<'PYCONF'
 import pathlib,sys
@@ -295,7 +302,7 @@ install -d -m 0755 "$container_root/var/lib/shelly" \
   "$container_root/var/cache/shelly/pkg" "$container_root/etc/shelly.d/gnupg" \
   "$container_root/etc/shelly.d/hooks"
 if ! grep -Eq '^ID=("devario"|devario)$' "$container_root/etc/os-release"; then
-  echo 'The bootstrap must identify as Devario; an Arch bootstrap is not a native build input.' >&2
+  echo 'The bootstrap must identify as Devario; a foreign bootstrap is not a native build input.' >&2
   exit 1
 fi
 
@@ -325,7 +332,7 @@ if (( release_build )); then
 fi
 run_container_root /usr/bin/shelly upgrade standard --no-confirm
 run_container_root /usr/bin/shelly install standard --no-confirm \
-  base-devel git sudo python
+  devario-devel git sudo python
 
 # Prepare Python tooling inside the container, before any root-tree attestation.
 # The host virtualenv is not portable across Python ABIs or filesystem roots.
@@ -355,16 +362,10 @@ run_container_root --bind-ro="$script_dir:/run/devario-python-source" \
       --cache-dir /opt/devario/validation-python "$@"
   ' prepare-validation "${validation_prepare_options[@]}"
 
-# This fragment is loaded after the container's official makepkg policy by
-# makepkg-shelly.conf. Explicit settings keep host or administrator fragments
-# from raising the generated package ISA above original x86-64.
-install -d -m 0755 "$container_root/etc/makepkg.conf.d"
-cat > "$container_root/etc/makepkg.conf.d/99-devario-baseline.conf" <<'EOF'
-CFLAGS="-march=x86-64 -mtune=generic -O2 -pipe -fno-plt -fexceptions -Wp,-D_FORTIFY_SOURCE=3 -Wformat -Werror=format-security -fstack-clash-protection -fcf-protection"
-CXXFLAGS="$CFLAGS -Wp,-D_GLIBCXX_ASSERTIONS"
-RUSTFLAGS="-C target-cpu=x86-64 -C opt-level=2"
-export GOAMD64=v1
-EOF
+# The package lane supplies its own Shelly build policy (baseline ISA, distro
+# hardening, packager identity) as a private XDG configuration layer, so host or
+# administrator fragments cannot raise the generated package ISA above original
+# x86-64.
 
 echo "Configuring container user $container_user ($build_uid:$build_gid)..."
 run_container_root /usr/bin/bash -s -- \
@@ -646,6 +647,9 @@ build_container_args=(
 
 if [[ -n "${DEVARIO_SIGNING_KEY:-}" ]]; then
   build_container_args+=(--setenv="DEVARIO_SIGNING_KEY=$DEVARIO_SIGNING_KEY")
+fi
+if [[ -n "${DEVARIO_PACKAGE_OUTPUT_DIR:-}" ]]; then
+  build_container_args+=(--setenv="DEVARIO_PACKAGE_OUTPUT_DIR=$DEVARIO_PACKAGE_OUTPUT_DIR")
 fi
 if [[ -n "${DEVARIO_GNUPGHOME:-}" ]]; then
   if [[ ! -d "$DEVARIO_GNUPGHOME" ]]; then

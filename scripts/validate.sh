@@ -161,6 +161,10 @@ required_files=(
   "$project_dir/packages/calamares/verify-isa.py"
   "$script_dir/verify-calamares-isa.sh"
   "$project_dir/tests/test-calamares-isa.py"
+  "$script_dir/verify-root-isa.py"
+  "$project_dir/tests/test-root-isa.py"
+  "$script_dir/verify-image-isa.sh"
+  "$project_dir/tests/test-image-isa.py"
   "$project_dir/packages/calamares/0001-devario-wayland-runtime.patch"
   "$project_dir/packages/calamares/0003-devario-update-warning.patch"
   "$project_dir/tests/test-calamares-update-warning.py"
@@ -175,6 +179,17 @@ required_files=(
   "$project_dir/packages/devario-base/devario-report.sh"
   "$project_dir/packages/devario-base/devario-report.desktop"
   "$project_dir/tests/test-devario-report.py"
+  "$project_dir/packages/devario-container-base/PKGBUILD"
+  "$project_dir/packages/devario-container-base/shelly.conf"
+  "$project_dir/packages/devario-container-base/devario-container-entrypoint"
+  "$script_dir/verify-container-base-package.sh"
+  "$project_dir/tests/test-container-base-package.py"
+  "$project_dir/scripts/build-container-base.py"
+  "$project_dir/tests/test-container-producer.py"
+  "$project_dir/.github/workflows/container-images.yml"
+  "$script_dir/verify-container-release-assets.sh"
+  "$project_dir/tests/test-container-release-assets.sh"
+  "$project_dir/tests/test-container-release-workflow.py"
   "$project_dir/packages/devario-boot/PKGBUILD"
   "$project_dir/packages/devario-boot/initramfs-update"
   "$project_dir/packages/devario-boot/boot-update"
@@ -197,8 +212,6 @@ required_files=(
   "$project_dir/tests/test-kernel-repository.py"
   "$project_dir/scripts/build-iso-nspawn.sh"
   "$project_dir/scripts/build-iso.sh"
-  "$project_dir/scripts/makepkg-shelly-adapter.sh"
-  "$project_dir/scripts/makepkg-shelly.conf"
   "$project_dir/scripts/setup-qemu.sh"
   "$project_dir/scripts/lib/edition.sh"
   "$project_dir/scripts/compare-release-artifacts.sh"
@@ -244,7 +257,6 @@ required_files=(
   "$project_dir/editions/community/package-sources.conf"
   "$project_dir/packages/devario-keyring/active-signer"
   "$project_dir/tests/fixtures/gpu-driver-setup/mock-modprobe"
-  "$project_dir/tests/fixtures/makepkg-shelly/PKGBUILD"
   "$project_dir/tests/test-gpu-driver-setup.sh"
   "$project_dir/tests/test-prepare-target-kernel.sh"
   "$project_dir/tests/test-edition-composition.sh"
@@ -323,6 +335,24 @@ if ! python3 "$project_dir/tests/test-calamares-theme.py"; then
 fi
 if ! python3 "$project_dir/tests/test-calamares-isa.py"; then
   fail 'Calamares x86-64-v3 artifact gate tests failed'
+fi
+if ! python3 "$project_dir/tests/test-root-isa.py"; then
+  fail 'Root x86-64-v3 ISA gate tests failed'
+fi
+if ! python3 "$project_dir/tests/test-image-isa.py"; then
+  fail 'Assembled-image ISA gate wrapper tests failed'
+fi
+if ! python3 "$project_dir/tests/test-container-base-package.py"; then
+  fail 'Container base publication gate tests failed'
+fi
+if ! python3 "$project_dir/tests/test-container-producer.py"; then
+  fail 'Container producer contract tests failed'
+fi
+if ! bash "$project_dir/tests/test-container-release-assets.sh"; then
+  fail 'Container release asset verifier tests failed'
+fi
+if ! python3 "$project_dir/tests/test-container-release-workflow.py"; then
+  fail 'Container release workflow contract tests failed'
 fi
 if [[ -e "$profile_dir/airootfs/etc/calamares/branding/devario" ]]; then
   fail "Calamares branding must have a single source under /usr/share"
@@ -532,6 +562,7 @@ declare -A expected_pkgnames=(
   [devario-base]=devario-base
   [devario-boot]=devario-boot
   [devario-keyring]=devario-keyring
+  [devario-container-base]=devario-container-base
 )
 
 for package_dir_name in "${!expected_pkgnames[@]}"; do
@@ -613,59 +644,49 @@ if find "$profile_dir" "$project_dir/packages" -type f \
   fail "Devario must not override nvidia-utils' Nouveau blacklist"
 fi
 
-makepkg_adapter="$project_dir/scripts/makepkg-shelly-adapter.sh"
-makepkg_config="$project_dir/scripts/makepkg-shelly.conf"
 package_build_script="$project_dir/scripts/build-packages.sh"
+package_nspawn_script="$project_dir/scripts/build-packages-nspawn.sh"
 
-if [[ ! -x "$makepkg_adapter" ]]; then
-  fail "the strict makepkg Shelly adapter must be executable"
-fi
-if ! grep -Fq '[[ "$1" != -Qi ]]' "$makepkg_adapter" \
-  || ! grep -Fq 'shelly list standard --show-hidden --json' "$makepkg_adapter"; then
-  fail "the makepkg adapter must serve only its read-only inventory query through Shelly"
-fi
-if "$makepkg_adapter" -T bash >/dev/null 2>&1; then
-  fail "the makepkg adapter accepted a dependency-resolution query"
-else
-  adapter_rejection_status=$?
-  if (( adapter_rejection_status != 64 )); then
-    fail "the makepkg adapter did not reject -T with its strict status"
-  fi
-fi
-
-if ! grep -Fq "OPTIONS+=('!autodeps')" "$makepkg_config"; then
-  fail "the dedicated makepkg config must disable automatic dependency queries"
-fi
-if ! grep -Fq 'PACMAN="$makepkg_adapter" makepkg --config "$makepkg_config"' \
-  "$package_build_script" \
-  || ! grep -Fq 'build_args=(--clean --cleanbuild --force --noconfirm --nodeps)' \
-    "$package_build_script"; then
-  fail "every package archive build must use --nodeps and the strict Shelly adapter"
-fi
-if grep -Eq -- '--(syncdeps|rmdeps|install)([=[:space:]]|$)' "$package_build_script"; then
-  fail "build-packages.sh enables a makepkg mode that can bypass the Shelly adapter"
+# Package construction must go through Shelly's native builder and repository
+# database writer; the foreign tools matched below are rejected.
+if grep -Eq '(^|[^[:alnum:]_])(makepkg|pacman|repo-add|repo-remove)([^[:alnum:]_]|$)' \
+  "$package_build_script" "$package_nspawn_script"; then
+  fail "package construction must use Shelly's native builder, not makepkg or pacman"
 fi
 for shelly_build_call in \
   'shelly sync standard --no-confirm' \
-  'shelly install standard --no-confirm'; do
+  'shelly install standard --no-confirm' \
+  'shelly build "${build_args[@]}" ./PKGBUILD' \
+  'shelly repo-db add'; do
   if ! grep -Fq "$shelly_build_call" "$package_build_script"; then
     fail "build-packages.sh is missing: $shelly_build_call"
+  fi
+done
+for required_build_policy in \
+  'build_args=(--reviewed --check --no-confirm --package-destination "$artifact_dir")' \
+  'build_args+=(--sign --key "$signing_key")' \
+  'build_args+=(--nosign)' \
+  'XDG_CONFIG_HOME="$build_config_home"' \
+  'packager = "$expected_packager"' \
+  'carch = "x86_64"'; do
+  if ! grep -Fq "$required_build_policy" "$package_build_script"; then
+    fail "build-packages.sh is missing its native build policy: $required_build_policy"
   fi
 done
 for selective_build_text in \
   'selected_package_order=()' \
   'for package_name in "${selected_package_order[@]}"' \
-  'Unknown package directory: $package_name'; do
+  'Unknown package directory: $requested_package' \
+  'package_name="${package_name#packages/}"'; do
   if ! grep -Fq "$selective_build_text" "$package_build_script"; then
     fail "build-packages.sh is missing selective-build support: $selective_build_text"
   fi
 done
 if ! grep -Fq './scripts/build-packages.sh "${requested_packages[@]}"' \
-  "$project_dir/scripts/build-packages-nspawn.sh"; then
+  "$package_nspawn_script"; then
   fail "the nspawn package builder does not forward selective package builds"
 fi
-if ! grep -Fq "awk -F ' = ' '/^pkgname = / { print \$2 }'" \
-  "$package_build_script"; then
+if ! grep -Fq 'for name in "${pkgname[@]}"' "$package_build_script"; then
   fail "build-packages.sh must recognize every name produced by a split package"
 fi
 for required_repository_cleanup_text in \
@@ -699,59 +720,8 @@ PY
     fi
   done
   rm -rf -- "$shelly_metadata_root"
-elif command -v makepkg >/dev/null 2>&1; then
-  makepkg_metadata_root="$(mktemp -d /tmp/devario-makepkg-metadata.XXXXXX)"
-  mkdir -p "$makepkg_metadata_root/packages" "$makepkg_metadata_root/sources" "$makepkg_metadata_root/build"
-  for package_dir_name in "${!expected_pkgnames[@]}"; do
-    if ! (
-      cd "$project_dir/packages/$package_dir_name"
-      DEVARIO_MAKEPKG_PKGDEST="$makepkg_metadata_root/packages" \
-      DEVARIO_MAKEPKG_SRCPKGDEST="$makepkg_metadata_root/sources" \
-      DEVARIO_MAKEPKG_BUILDDIR="$makepkg_metadata_root/build" \
-      PACMAN="$makepkg_adapter" makepkg --config "$makepkg_config" \
-        --printsrcinfo >/dev/null
-    ); then
-      fail "$package_dir_name/PKGBUILD failed makepkg metadata validation"
-    fi
-  done
-  rm -rf -- "$makepkg_metadata_root"
 else
-  note "Shelly and makepkg are unavailable; PKGBUILD metadata linting was skipped."
-fi
-
-if command -v makepkg >/dev/null 2>&1; then
-  if command -v strace >/dev/null 2>&1; then
-    makepkg_trace_dir="$(mktemp -d /tmp/devario-makepkg-trace.XXXXXX)"
-    makepkg_trace="$makepkg_trace_dir/execve.log"
-    makepkg_trace_stderr="$makepkg_trace_dir/strace.stderr"
-    if ! PACMAN="$makepkg_adapter" \
-      DEVARIO_MAKEPKG_PKGDEST="$makepkg_trace_dir/packages" \
-      DEVARIO_MAKEPKG_SRCPKGDEST="$makepkg_trace_dir/sources" \
-      DEVARIO_MAKEPKG_BUILDDIR="$makepkg_trace_dir/build" \
-      PKGDEST="$makepkg_trace_dir/packages" \
-      BUILDDIR="$makepkg_trace_dir/build" \
-      SRCDEST="$makepkg_trace_dir/sources" \
-      strace -f -qq -s 4096 -e trace=execve -o "$makepkg_trace" \
-        makepkg --config "$makepkg_config" --nodeps --force --noconfirm \
-          --nosign -D "$project_dir/tests/fixtures/makepkg-shelly" \
-          >/dev/null 2>"$makepkg_trace_stderr"; then
-      if grep -Fq 'Operation not permitted' "$makepkg_trace_stderr"; then
-        note "ptrace is restricted; the makepkg execve regression probe was skipped."
-      else
-        sed -n '1,20p' "$makepkg_trace_stderr" >&2
-        fail "the traced makepkg Shelly-adapter probe failed"
-      fi
-    elif grep -Eq \
-      'execve\("([^"]*/)?(pacman|pacman-key|pacman-conf|pacstrap)"' \
-      "$makepkg_trace"; then
-      fail "makepkg executed a forbidden package-manager process"
-    elif ! grep -Eq 'execve\("([^"]*/)?shelly"' "$makepkg_trace"; then
-      fail "the makepkg inventory trace did not execute Shelly"
-    fi
-    rm -rf -- "$makepkg_trace_dir"
-  else
-    note "strace is unavailable; the makepkg execve regression probe was skipped."
-  fi
+  note "Shelly is unavailable; PKGBUILD metadata linting was skipped."
 fi
 
 if ! grep -Eq "['\"]shelly([<>=][^'\"]*)?['\"]" \
@@ -1365,7 +1335,8 @@ pacman_reference_is_allowed() {
     README.md|packages/*/README.md|packages/seafoam-keyring/*|packages/devario-base/shelly-storage-migrate|packages/devario-base/devario-base.install)
       return 0 ;;
     scripts/build-packages.sh)
-      [[ "$text" == *'PACMAN="$makepkg_adapter"'* ]]; return ;;
+      # Shelly's repository database writer documents its pacman compatibility.
+      [[ "$text" == *'shelly repo-db'* ]] && [[ "$text" == *'repo-add'* ]]; return ;;
     scripts/audit-iso-package-paths.py)
       # Detection of forbidden package paths is not a runtime dependency.
       [[ "$text" == *'"usr/share/pacman/keyrings/"'* ]]; return ;;
@@ -1523,6 +1494,7 @@ if command -v bsdtar >/dev/null 2>&1; then
     for expected_artifact_package in \
       calamares ckbcomp \
       devario-filesystem devario-desktop devario-system-integration devario-base devario-boot devario-dracut devario-keyring \
+      devario-container-base \
       linux-devario linux-devario-headers; do
       expected_artifacts=(
         "$project_dir"/repo/core/"$expected_artifact_package"-[0-9]*.pkg.tar.zst
@@ -1697,6 +1669,12 @@ if command -v bsdtar >/dev/null 2>&1; then
     fi
     if grep -Eq '^depend = (devario-alpm-runtime|libalpm(\.so)?)([<>=]|$)' <<< "$base_pkginfo"; then
       fail "$(basename -- "$artifact") still requires the retired ALPM runtime"
+    fi
+  done
+
+  for artifact in "$project_dir"/repo/core/devario-container-base-[0-9]*.pkg.tar.zst; do
+    if ! bash "$script_dir/verify-container-base-package.sh" "$artifact"; then
+      fail "$(basename -- "$artifact") does not match the container base recipe the image build resolves against"
     fi
   done
 

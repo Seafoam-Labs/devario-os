@@ -1,8 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/Seafoam-Labs/devario-iso-builder",
-  "revision": "084ffe6c3d45a98e131f83558f0e43467691b05e",
+  "revision": "11995fc0a08b3520a4a5908e16a1ba59e1259811",
   "archive": "devario-iso-builder.tar.gz",
-  "sha256": "6379828633e06bf13820a76467ef7ef0accc7fbe1cf0dfe1ad08d2dbc8f53d23",
-  "localPatchSha256": "242d6fd5a12beacbf13f31bd2e80dc71d76cf2b249354991d4206a97f9a071f9"
+  "sha256": "f32029948129006514c473cf54b37780e542626ee6d1c15035a630792d80bfed"
 }

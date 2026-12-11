@@ -16,9 +16,6 @@ management service, or external edition overlay. See the
 [Devario OS architecture](docs/architecture.md) for component and trust
 boundaries.
 
-To try Devario on physical hardware, follow
-[Create and Boot a Devario USB Drive](docs/Create-and-Boot-Devario-USB.md).
-
 ## Independent distribution, Arch-compatible ecosystem
 
 Devario maintains its own system integration, signed package repositories,
@@ -63,7 +60,7 @@ management, supplied by these Devario packages:
 - Seafoam Labs Devario kernel targeting x86-64-v3 hardware
 - NVIDIA open-driver support with PCI detection before the graphical greeter
 - Fastfetch on the first interactive shell in each terminal
-- Calamares 3.4.2 built from Codeberg with [Pearl appearance](packages/calamares/README.md), including dark/light palettes and reduced-motion support
+- Calamares 3.4.3 built from Codeberg with [Pearl appearance](packages/calamares/README.md), including dark/light palettes and reduced-motion support
 - Devario-packaged `ckbcomp` for Calamares keyboard previews
 - Calamares keyboard selections carried into `/etc/xdg/aqueous/input.toml`
   after installation updates, including XKB variants and options; personal
@@ -372,8 +369,9 @@ and overrides label/UUID live roots with `root=live:/dev/mapper/ventoy`
 (`ventoy-compat.sh`); directly written media keep the UUID-based entries.
 
 The native ISO build prerequisites and pending full-image verification are
-documented in [ISO construction](docs/ISO-BUILDER.md). Snapshot and bootstrap
-URLs in release examples must be provisioned before use.
+documented in
+[the `devario-iso-builder` repository](https://github.com/Seafoam-Labs/devario-iso-builder).
+Snapshot and bootstrap URLs in release examples must be provisioned before use.
 
 ## Package-management boundary
 
@@ -602,14 +600,12 @@ Shelly:
 
 Python validation dependencies are prepared automatically in an isolated virtual
 environment from hash-pinned wheels. Python must provide `venv` and `ensurepip`;
-no `python-jsonschema` repository package is required. See
-[Python validation preparation](docs/ISO-BUILDER.md#python-validation-preparation)
-for offline caches and standalone validator commands.
+no `python-jsonschema` repository package is required.
 Source validation also requires Node.js to execute the live installer's Polkit
 rule against allowed and denied authorization requests.
 
 ```sh
-shelly install standard --upgrade python nodejs libisoburn dosfstools mtools squashfs-tools openssl util-linux base-devel git
+shelly install standard --upgrade python nodejs libisoburn dosfstools mtools squashfs-tools openssl util-linux devario-devel git
 ```
 
 For virtual-machine testing, the QEMU helper installs `qemu-desktop` and
@@ -644,7 +640,7 @@ The script installs/upgrades host tools through Shelly, prepares the pinned
 Python validation environment, validates the OS sources, downloads and verifies
 the signed metadata from every repository in `repositories/defaults.json`, resolves
 ISO and installer build dependencies in repository order, and downloads the
-required signed packages. It builds the seven local installer packages in an isolated
+required signed packages. It builds the eight local installer packages in an isolated
 root populated from that verified snapshot, audits the
 resulting package set, assembles the ISO with sudo, and verifies its SHA-256
 checksum. A configured Shelly installation, sudo access, and the build host
@@ -679,7 +675,7 @@ assembler, with core packages taking precedence over duplicate names in other
 repositories. It contains the full core snapshot plus runtime and build dependencies
 selected from the other repositories. Original signed metadata and package origins
 are retained in `core-sources/`; package signatures remain mandatory. The combined
-local database is regenerated, just as when adding the seven local installer packages.
+local database is regenerated, just as when adding the eight local installer packages.
 Controlled release tooling continues to use its explicitly locked inputs.
 
 Missing runtime or build dependencies stop the run before compilation and are listed
@@ -726,7 +722,8 @@ python3 scripts/build-packages-core.py --repo repo/core --work work/local-packag
 ```
 
 This builds Calamares, `ckbcomp`, `devario-filesystem`, `devario-base`,
-`devario-boot`, `devario-keyring`, and `devario-system-integration`. These seven local ISO inputs and the regenerated build
+`devario-boot`, `devario-keyring`, `devario-system-integration`, and
+`devario-container-base`. These eight local ISO inputs and the regenerated build
 database do not require signing. Downloaded packages retain their signature
 checks. The kernel, headers, dracut, Shelly, Aqueous, `devario-desktop`, Pearl,
 and `pearl-greeter` come from `devario-core`:
@@ -790,7 +787,7 @@ Build the ISO using the pinned Devario builder. The wrapper verifies the local
 Shelly binary, and initializes a temporary verification keyring outside the live
 root. The declarative profile lives in `iso/profile.json`. Supply the complete
 repository through `DEVARIO_CORE_REPO_DIR`.
-See [ISO builder prerequisites and verification](docs/ISO-BUILDER.md).
+See [the `devario-iso-builder` repository](https://github.com/Seafoam-Labs/devario-iso-builder).
 
 ```sh
 sudo ./scripts/build-iso.sh
@@ -1029,7 +1026,6 @@ Before publishing an image, verify that:
     `/boot/loader/entries/devario*.conf` and the deployed systemd-boot binaries, and leaves the system bootable.
     Verify that the active release contains `devario` in `uname -r` and that
     both normal and fallback systemd-boot entries use the matching artifact names.
-    See [the boot contract and recovery instructions](docs/DRACUT-BOOT.md).
 13. On Turing-or-newer NVIDIA hardware, `/run/devario/gpu-driver` contains
     `nvidia`, `nvidia-smi` succeeds, and
     `/sys/module/nvidia_drm/parameters/modeset` contains `Y`. Also verify that a

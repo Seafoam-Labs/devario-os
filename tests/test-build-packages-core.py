@@ -61,7 +61,7 @@ package() { return 0; }
         })
         for package in ("gcc", "glibc", "binutils", "qt6-tools", "ninja", "check-tool>=2"):
             self.assertIn(package, result)
-        for package in ("desktop-only", "ckbcomp", "foreign-tool", "base-devel", "makepkg"):
+        for package in ("desktop-only", "ckbcomp", "foreign-tool"):
             self.assertNotIn(package, result)
 
     def test_missing_core_dependency_stops_before_privileges(self):

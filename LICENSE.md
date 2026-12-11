@@ -29,13 +29,13 @@ Vendored source archives retain their upstream licenses and notices. Their
 origin, digest, and declared license are recorded in
 [`release/source-manifest.json`](release/source-manifest.json). Binary releases
 must include the notices and corresponding source required by each applicable
-license; see [`docs/RELEASE-POLICY.md`](docs/RELEASE-POLICY.md).
+license.
 
 The Devario names and logos may also be protected by trademark law. Copyright
 licenses do not grant trademark rights. See [`TRADEMARKS.md`](TRADEMARKS.md).
 
 Before the first public release, the release owner must complete the licensing
-gate in the release policy. In particular, confirm that every unmarked original
-file was contributed under the applicable default and that each third-party
-notice is preserved. When that cannot be established, remove the material or
-obtain a documented license before distribution.
+gate. In particular, confirm that every unmarked original file was contributed
+under the applicable default and that each third-party notice is preserved. When
+that cannot be established, remove the material or obtain a documented license
+before distribution.

@@ -496,6 +496,11 @@ if (( builder_status != 0 )); then
   exit "$builder_status"
 fi
 
+# The repositories build at x86-64-v3; gate the whole assembled root, not just
+# one recipe's payload. A failing gate removes the image the builder already
+# wrote so an unverified ISO cannot be published from the output directory.
+bash "$script_dir/verify-image-isa.sh" "$work_dir" "$output_dir"
+
 if (( release_build )); then
   mapfile -t built_images < <(find "$output_dir" -maxdepth 1 -type f -name '*.iso' -print)
   (( ${#built_images[@]} == 1 )) || { echo 'Release build must produce exactly one ISO.' >&2; exit 1; }

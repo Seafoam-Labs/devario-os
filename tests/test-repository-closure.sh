@@ -175,7 +175,7 @@ if devario_verify_repository "$repository" devario-core \
     >"$test_root/stdout" 2>"$test_root/stderr"; then
   fail 'local installer exception was accepted for controlled production inputs'
 fi
-for name in calamares ckbcomp devario-filesystem devario-keyring devario-boot devario-base devario-system-integration; do
+for name in calamares ckbcomp devario-filesystem devario-keyring devario-boot devario-base devario-system-integration devario-container-base; do
   devario_is_local_installer_package "$name" || fail "missing local installer exception: $name"
 done
 for name in shelly systemd devario-desktop calamares-extra; do

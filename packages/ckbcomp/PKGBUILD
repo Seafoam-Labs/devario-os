@@ -1,5 +1,5 @@
 pkgname=ckbcomp
-pkgver=1.248
+pkgver=1.249
 pkgrel=1
 pkgdesc='Compile an XKB keyboard description into a console keymap'
 arch=('any')
@@ -10,10 +10,10 @@ depends=(
   'xkeyboard-config'
 )
 source=("console-setup_${pkgver}.tar.xz::https://deb.debian.org/debian/pool/main/c/console-setup/console-setup_${pkgver}.tar.xz")
-sha256sums=('933b7ffd86676a76ca934fe217739ef0dbf9f785d7b87b38f1f32752efb238ae')
+sha256sums=('2042e268b085ad900f2f9863715d67fadb95b8994554f10d407fc14f224b73ae')
 
 check() {
-  local source_root="$srcdir/console-setup-${pkgver}"
+  local source_root="$srcdir/console-setup"
   local compiled_map="$srcdir/ckbcomp-us.map"
 
   perl -c "$source_root/Keyboard/ckbcomp"
@@ -26,7 +26,7 @@ check() {
 }
 
 package() {
-  local source_root="$srcdir/console-setup-${pkgver}"
+  local source_root="$srcdir/console-setup"
 
   install -Dm755 \
     "$source_root/Keyboard/ckbcomp" \

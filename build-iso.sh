@@ -35,7 +35,7 @@ build in a fresh container using verified Devario tools and dependencies.
   -h, --help                Show this help
 
 Default: install host tools through Shelly, prepare Python validation, validate
-sources, resolve/verify all configured repositories, build the six local installer packages,
+sources, resolve/verify all configured repositories, build the eight local installer packages,
 audit the completed repository, assemble the ISO, and verify its SHA-256.
 Kernel, desktop, Shelly, and other runtime packages come from signed binaries.
 Local recipes are built from devario-os/packages, not devario-installer copies.
@@ -83,7 +83,7 @@ done
 os_dir="$(realpath -e -- "$os_dir")"
 for helper in build-iso.sh build-packages-core.py stage-iso-repositories.py stage-installer-packages.sh \
   validate.sh with-validation-env.sh prepare-validation-env.py audit-iso-repositories.py \
-  audit-iso-package-paths.py lib/repository.sh; do
+  audit-iso-package-paths.py lib/repository.sh verify-container-base-package.sh; do
   [[ -r "$os_dir/scripts/$helper" ]] || die "Missing devario-os helper: scripts/$helper"
 done
 keyring_dir="$os_dir/packages/devario-keyring"
@@ -248,7 +248,7 @@ else
   if (( ! dry_run )); then exec {download_lock}>&-; fi
 fi
 
-phase 'Build or stage the six local installer packages'
+phase 'Build or stage the eight local installer packages'
 if [[ -n "$installer_dir" ]]; then
   run env DEVARIO_CORE_REPO_DIR="$repo_dir" DEVARIO_CORE_KEYRING_DIR="$keyring_dir" \
     bash "$os_dir/scripts/stage-installer-packages.sh" "$installer_dir"

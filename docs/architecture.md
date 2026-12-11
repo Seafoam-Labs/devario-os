@@ -41,13 +41,13 @@ flowchart LR
 ## Package-management boundary
 
 The live system, installed system, package build, and ISO population paths use
-Shelly. The image does not include the `pacman` or `pacman-key` executables.
-`makepkg` remains the archive builder and `repo-add` remains the repository
-metadata writer because Shelly consumes those formats rather than replacing
-them.
+Shelly. Package archives are built with Shelly's native `shelly build`, and
+repository metadata is written by `shelly repo-db`; Devario ships no other
+package manager or repository writer, and no build path invokes one.
 
 The build validates this boundary, checks requested versus installed package
-inventories, and rejects dormant process calls to Pacman-family executables.
+inventories, and rejects dormant process calls to foreign package-manager
+executables.
 Repository preflight checks package and provider names and repository priority.
 It does not compare package versions or load a package-manager library. Shelly
 validates version constraints, provider compatibility and conflicts when it
@@ -76,7 +76,6 @@ The boot lifecycle is owned by Devario. The Devario ISO builder invokes the same
 implementation used by installation and updates, and Shelly translates package
 events into Devario boot updates. Native kernel metadata does not require Arch
 package conventions; a separate `pkgbase` adapter supports compatible inputs.
-See [the boot contract](DRACUT-BOOT.md) for configuration, recovery, and testing.
 
 ## Edition composition
 
@@ -106,7 +105,9 @@ Community systems use the Devario repositories at
 `https://mirrors.seafoam-labs.org`, with `devario-core` first. Their verified public
 key bundles are packaged by `devario-keyring`; each repository remains a separate
 locked input. Release builds require complete signed package closures and named
-immutable repository/bootstrap snapshots. See [the ISO builder contract](ISO-BUILDER.md).
+immutable repository/bootstrap snapshots. See
+[the `devario-iso-builder` repository](https://github.com/Seafoam-Labs/devario-iso-builder)
+for the builder contract.
 
 External editions may introduce an additional repository and trust root in
 their own package set. They must not replace, re-sign, or silently duplicate
