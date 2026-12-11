@@ -51,6 +51,37 @@ user compositor journal for `graphics-session`, `Vulkan render preference`,
 candidate attempts and `gpu-selection` identity messages. Physical hybrid and
 desktop testing is still required before publishing a release.
 
+## Per-application Zink
+
+Release 1-8 adds Zink (OpenGL over Vulkan) for one OpenGL application:
+
+```sh
+devario-gpu-run zink -- COMMAND [ARG ...]
+```
+
+`zink` requests Mesa for GLX and EGL and selects the Zink loader driver. It
+passes inherited Vulkan driver and device selectors through without selecting
+a GPU itself. It leaves the desktop session and any inherited virtio-specific
+`LIBGL_KOPPER_DRI2` setting unchanged.
+
+The application needs Mesa with Zink, the Vulkan loader, and a compatible
+Vulkan driver for its architecture (including 32-bit libraries for 32-bit
+apps). If EGL fails to initialize, check that the Mesa vendor manifest
+`/usr/share/glvnd/egl_vendor.d/50_mesa.json` is visible to the application. See
+[Mesa's Zink documentation](https://docs.mesa3d.org/drivers/zink.html).
+Check for `zink` and the intended GPU in the OpenGL renderer reported by the
+applicable probe (compare with the same probe without the wrapper):
+
+```sh
+devario-gpu-run zink -- glxinfo -B                   # X11 / Xwayland
+devario-gpu-run zink -- eglinfo -B -a gl -p wayland   # Wayland
+```
+
+For an OpenGL game in Steam, the launch option is
+`devario-gpu-run zink -- %command%`. Steam runtime and 32-bit launches have not
+been verified. This mode is for OpenGL, not a replacement for DXVK or
+VKD3D-Proton, which already use Vulkan.
+
 ## Disk-backed temporary files
 
 Release 1-5 runs a one-time migration from both `post_install` and
@@ -79,7 +110,7 @@ release 1-7 uses Coral for text, config, source and build files, falling back to
 ## Build and release
 
 1. Deploy Shelly CLI 3.1.9 or later with `shelly_migrate` support and the RLPM backend.
-2. Build with that Shelly, sign, and publish `devario-system-integration` 1-7 in `devario-core`.
+2. Build with that Shelly, sign, and publish `devario-system-integration` 1-8 in `devario-core`.
 3. Build a new Aqueous source release through its normal packaging workflow and
    publish all six desktop outputs together. The older v1.0.5 tag predates the GPU
    preference implementation; advance the existing recipes to the new release.
