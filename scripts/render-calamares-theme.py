@@ -47,7 +47,7 @@ strings:
   versionedName: "${{PRETTY_NAME}}"
   shortVersionedName: "Devario"
   bootloaderEntryName: "Devario"
-  supportUrl: "https://fluxer.gg/vOjrMXcE"
+  supportUrl: "https://fluxer.gg/seafoam-labs"
   donateUrl: "https://www.patreon.com/SeafoamLabs"
 images:
   productIcon: "mark.svg"
