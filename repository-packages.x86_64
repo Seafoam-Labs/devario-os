@@ -25,6 +25,7 @@ devario-system-integration
 devario-plymouth-theme
 linux-devario
 linux-devario-headers
+libpearl
 pearl
 pearl-greeter
 shelly

@@ -49,6 +49,7 @@ lib32-gcc-libs
 lib32-libglvnd
 lib32-vulkan-mesa-layers
 lib32-zlib
+libpearl
 libzip
 linux-devario
 linux-devario-headers
